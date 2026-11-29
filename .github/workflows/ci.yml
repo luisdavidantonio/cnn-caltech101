@@ -32,6 +32,7 @@ jobs:
           working_directory: report
       - name: Check 4-page limit
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
           pages=$(pdfinfo report/main.pdf | awk '/^Pages:/ {print $2}')
           echo "Report has $pages pages"
           test "$pages" -le 4
