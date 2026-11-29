@@ -29,7 +29,7 @@ def download(path=DATA_PATH):
 
 
 def load_silhouettes(path=DATA_PATH):
-    """Returns X (N,1,28,28) float32 in {0,1}, Y (N,) int64 in 0..100, classnames."""
+    """Returns X (N,1,28,28) float32 in {0,1} (object=0, background=1), Y (N,) int64 in 0..100, classnames."""
     d = scipy.io.loadmat(download(path))
     # Rows of X are MATLAB column-major 28x28 images: reshape C-order then transpose
     # (equivalent to order='F') so silhouettes are upright. Verified in eda_samples.png.
