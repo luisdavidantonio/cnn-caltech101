@@ -13,14 +13,20 @@ RUN_FIELDS = [
     "lr", "batch_size", "weight_decay", "epochs_run", "best_epoch", "best_val_acc",
     "best_val_loss", "test_acc", "test_loss", "train_time_sec", "device",
 ]
+ABLATION_FIELDS = RUN_FIELDS + ["input_scale", "init"]
 
 
-def config_id(nb, activation, split, use_bn=False, dropout_p=0.0):
+def config_id(nb, activation, split, use_bn=False, dropout_p=0.0, input_scale="01",
+              init="default"):
     cid = f"nb{nb}_{activation}_{split.replace('/', '-')}"
     if use_bn:
         cid += "_bn"
     if dropout_p > 0:
         cid += f"_do{dropout_p:g}"
+    if input_scale != "01":
+        cid += f"_in{input_scale}"
+    if init != "default":
+        cid += f"_{init}"
     return cid
 
 
@@ -90,14 +96,19 @@ def fit(model, train_loader, val_loader, lr, weight_decay, max_epochs=100,
 
 
 def run_experiment(X, Y, nb, activation, split, seed, hp, device, use_bn=False,
-                   dropout_p=0.0, split_seed=None, evaluate_test=True):
+                   dropout_p=0.0, split_seed=None, evaluate_test=True, input_scale="01",
+                   init="default"):
     """One full run: fresh stratified split + seeded init/shuffling -> fit -> test eval."""
     split_seed = seed if split_seed is None else split_seed
     splits = make_stratified_splits(X, Y, *SPLITS[split], seed=split_seed)
+    if input_scale == "m1":  # {0,1} -> {-1,+1}, as in the lab's Task 7 scaling option
+        splits = tuple((2 * x - 1, y) for x, y in splits)
+    elif input_scale != "01":
+        raise ValueError(input_scale)
     seed_everything(seed)
     train_loader, val_loader, test_loader = make_loaders(
         splits, hp["batch_size"], seed, device)
-    model = SilhouetteCNN(nb, activation, use_bn=use_bn, dropout_p=dropout_p).to(device)
+    model = SilhouetteCNN(nb, activation, use_bn=use_bn, dropout_p=dropout_p, init=init).to(device)
 
     t0 = time.perf_counter()
     model, hist, info = fit(model, train_loader, val_loader, hp["lr"], hp["weight_decay"],
@@ -112,11 +123,12 @@ def run_experiment(X, Y, nb, activation, split, seed, hp, device, use_bn=False,
         test_loss, test_acc = evaluate(model, test_loader, nn.CrossEntropyLoss())
 
     row = {
-        "config_id": config_id(nb, activation, split, use_bn, dropout_p),
+        "config_id": config_id(nb, activation, split, use_bn, dropout_p, input_scale, init),
         "nb": nb, "activation": activation, "split": split, "use_bn": use_bn,
         "dropout_p": dropout_p, "seed": seed, "num_params": count_params(model),
         "lr": hp["lr"], "batch_size": hp["batch_size"], "weight_decay": hp["weight_decay"],
         **info, "test_acc": test_acc, "test_loss": test_loss,
         "train_time_sec": round(train_time, 2), "device": str(device),
+        "input_scale": input_scale, "init": init,
     }
     return row, hist

@@ -1,0 +1,14 @@
+\begin{tabular}{@{}llrrrrrr@{}}\toprule
+NB=3 & Variant & \multicolumn{3}{c}{80/10/10} & \multicolumn{3}{c}{10/10/80} \\
+\cmidrule(lr){3-5}\cmidrule(l){6-8}
+ & & Test acc (\%) & $\Delta$ & Plat. & Test acc (\%) & $\Delta$ & Plat. \\\midrule
+ReLU & baseline & 73.2 $\pm$ 1.4 & -- & 1.0 & 55.6 $\pm$ 0.7 & -- & 1.4 \\
+ & inputs $[-1,1]$ & 73.3 $\pm$ 0.6 & +0.1 & 1.0 & 56.3 $\pm$ 1.4 & +0.7 & 1.4 \\
+ & Glorot init & 74.7 $\pm$ 1.0 & +1.6 & 1.0 & 56.9 $\pm$ 0.6 & +1.3 & 1.0 \\
+ & both (MATLAB-like) & 75.0 $\pm$ 1.1 & +1.9 & 1.0 & 56.9 $\pm$ 0.7 & +1.3 & 1.0 \\
+\midrule
+Sigmoid & baseline & 69.6 $\pm$ 1.9 & -- & 12.0 & 38.9 $\pm$ 16.6 & -- & 32.2 \\
+ & inputs $[-1,1]$ & 70.9 $\pm$ 1.2 & +1.3 & 5.2 & 46.7 $\pm$ 1.3 & +7.8 & 20.2 \\
+ & Glorot init & 70.3 $\pm$ 1.7 & +0.7 & 11.2 & 48.6 $\pm$ 2.3 & +9.7 & 25.2 \\
+ & both (MATLAB-like) & 72.5 $\pm$ 2.0 & +2.9 & 4.2 & 49.1 $\pm$ 1.7 & +10.2 & 13.8 \\
+\bottomrule\end{tabular}

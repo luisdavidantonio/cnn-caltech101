@@ -11,7 +11,8 @@ class SilhouetteCNN(nn.Module):
     (LogSoftmax + NLLLoss) for numerical stability.
     """
 
-    def __init__(self, nb, activation, use_bn=False, dropout_p=0.0, num_classes=101):
+    def __init__(self, nb, activation, use_bn=False, dropout_p=0.0, num_classes=101,
+                 init="default"):
         super().__init__()
         if activation not in ("relu", "sigmoid"):
             raise ValueError(activation)
@@ -30,6 +31,18 @@ class SilhouetteCNN(nn.Module):
             head.append(nn.Dropout(dropout_p))
         head.append(nn.Linear(self.flat_dim, num_classes))
         self.classifier = nn.Sequential(*head)
+        if init == "glorot":
+            self.apply(_glorot)
+        elif init != "default":
+            raise ValueError(init)
 
     def forward(self, x):
         return self.classifier(self.features(x))
+
+
+def _glorot(m):
+    """MATLAB's default for convolution2dLayer/fullyConnectedLayer: Glorot-uniform weights, zero bias."""
+    if isinstance(m, (nn.Conv2d, nn.Linear)):
+        nn.init.xavier_uniform_(m.weight)
+        if m.bias is not None:
+            nn.init.zeros_(m.bias)

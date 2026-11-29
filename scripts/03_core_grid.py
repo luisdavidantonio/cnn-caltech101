@@ -12,7 +12,7 @@ from src.utils import RESULTS, append_csv_row, get_device, load_json, read_csv_r
 SEEDS = [0, 1, 2, 3, 4]
 
 
-def run_grid(configs, csv_path, hist_path, hp_override=None):
+def run_grid(configs, csv_path, hist_path, hp_override=None, fields=RUN_FIELDS):
     hp = load_json(RESULTS / "best_hparams.json")
     if hp is None:
         sys.exit("Run scripts/02_hparam_search.py first.")
@@ -28,7 +28,7 @@ def run_grid(configs, csv_path, hist_path, hp_override=None):
             if (cid, seed) in done:
                 continue
             row, hist = run_experiment(X, Y, seed=seed, hp=hp, device=device, **cfg)
-            append_csv_row(row, csv_path, RUN_FIELDS)
+            append_csv_row(row, csv_path, fields)
             histories[f"{cid}_s{seed}"] = hist
             save_json(histories, hist_path)
             print(f"[{i * len(SEEDS) + seed + 1}/{total}] {cid} seed={seed} "

@@ -1,4 +1,5 @@
 """Builds every figure and LaTeX table in results/ directly from the CSV/JSON logs."""
+import shutil
 import sys
 from pathlib import Path
 
@@ -212,6 +213,65 @@ def tab_budget(core):
     write_tex("tab_budget", body)
 
 
+LAB_VARIANTS = [("01", "default", "baseline"), ("m1", "default", "inputs $[-1,1]$"),
+                ("01", "glorot", "Glorot init"), ("m1", "glorot", "both (MATLAB-like)")]
+
+
+def plateau_epoch(hists, cid, seed, thresh=0.15):
+    """First epoch with val acc above 15% (majority-class rate is 9.2%)."""
+    v = hists[f"{cid}_s{seed}"]["val_acc"]
+    return next((i + 1 for i, x in enumerate(v) if x > thresh), np.nan)
+
+
+def tab_lab_defaults(core):
+    abl = pd.read_csv(RESULTS / "input_init_runs.csv")
+    base = core[core.nb == 3].assign(input_scale="01", init="default")
+    d = pd.concat([base, abl], ignore_index=True)
+    d = d[d.split.isin(EXT_SPLITS)].copy()
+    hists = load_json(RESULTS / "core_histories.json") | load_json(RESULTS / "input_init_histories.json")
+    d["plateau"] = [plateau_epoch(hists, c, s) for c, s in zip(d.config_id, d.seed)]
+    piv = d.pivot_table(index=["split", "activation", "seed"],
+                        columns=["input_scale", "init"], values="test_acc")
+    tests = []
+    for (split, act), p in piv.groupby(level=[0, 1]):
+        b = p[("01", "default")]
+        for sc, ini, _ in LAB_VARIANTS[1:]:
+            t = stats.ttest_rel(p[(sc, ini)], b)
+            tests.append({"split": split, "activation": act, "variant": f"{sc}_{ini}",
+                          "mean_diff_pp": round((p[(sc, ini)] - b).mean() * 100, 2),
+                          "wins": int(((p[(sc, ini)] - b) > 0).sum()),
+                          "p": float(f"{t.pvalue:.2g}")})
+    for split in EXT_SPLITS:
+        for sc, ini, _ in LAB_VARIANTS:
+            r, s_ = piv.loc[(split, "relu")][(sc, ini)], piv.loc[(split, "sigmoid")][(sc, ini)]
+            t = stats.ttest_rel(r, s_)
+            tests.append({"split": split, "activation": "relu-sigmoid", "variant": f"{sc}_{ini}",
+                          "mean_diff_pp": round((r - s_).mean() * 100, 2),
+                          "wins": int(((r - s_) > 0).sum()), "p": float(f"{t.pvalue:.2g}")})
+    pd.DataFrame(tests).to_csv(RESULTS / "input_init_tests.csv", index=False)
+
+    g = d.groupby(["split", "activation", "input_scale", "init"]).agg(
+        m=("test_acc", "mean"), s=("test_acc", "std"), pl=("plateau", "mean"))
+    body = ("\\begin{tabular}{@{}ll" + "rrr" * len(EXT_SPLITS) + "@{}}\\toprule\n"
+            "NB=3 & Variant & " + " & ".join(
+                f"\\multicolumn{{3}}{{c}}{{{s}}}" for s in EXT_SPLITS) + " \\\\\n"
+            "\\cmidrule(lr){3-5}\\cmidrule(l){6-8}\n"
+            " & & " + " & ".join(["Test acc (\\%)", "$\\Delta$", "Plat."] * len(EXT_SPLITS)) +
+            " \\\\\\midrule\n")
+    for ai, act in enumerate(("relu", "sigmoid")):
+        for vi, (sc, ini, name) in enumerate(LAB_VARIANTS):
+            cells = []
+            for split in EXT_SPLITS:
+                r, b = g.loc[(split, act, sc, ini)], g.loc[(split, act, "01", "default")]
+                cells += [pm(r.m, r.s), "--" if vi == 0 else f"{(r.m - b.m) * 100:+.1f}",
+                          f"{r.pl:.1f}"]
+            body += f"{ACT[act] if vi == 0 else ''} & {name} & " + " & ".join(cells) + " \\\\\n"
+        if ai == 0:
+            body += "\\midrule\n"
+    body += "\\bottomrule\\end{tabular}\n"
+    write_tex("tab_lab_defaults", body)
+
+
 # ---------------------------------------------------------------- figures
 def fig_core(core):
     s = summarize(core, ["split", "nb", "activation"])
@@ -335,10 +395,23 @@ def main():
         fig_curves(load_json(RESULTS / "core_histories.json"))
         if (RESULTS / "sigmoid_budget_runs.csv").exists():
             tab_budget(core)
+        if (RESULTS / "input_init_runs.csv").exists():
+            tab_lab_defaults(core)
         if (RESULTS / "extension_runs.csv").exists():
             get = ext_lookup(core, load_runs(RESULTS / "extension_runs.csv"))
             tab_extensions(get)
             fig_extensions(get)
+    sync_report()
+
+
+def sync_report():
+    """Copy the PDF figures and .tex tables next to report/main.tex (self-contained for upload)."""
+    report = RESULTS.parent / "report"
+    for sub, pattern in (("figures", "fig*.pdf"), ("tables", "tab_*.tex")):
+        dst = report / sub
+        dst.mkdir(exist_ok=True)
+        for f in (RESULTS / sub).glob(pattern):
+            shutil.copy2(f, dst / f.name)
 
 
 if __name__ == "__main__":
