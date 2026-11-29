@@ -4,7 +4,8 @@ import time
 import torch
 import torch.nn as nn
 
-from .dataset import SPLITS, make_loaders, make_stratified_splits
+from .dataset import (SPLITS, load_provided_zscore, make_loaders, make_stratified_splits,
+                      zscore_from_train)
 from .models import SilhouetteCNN
 from .utils import count_params, seed_everything
 
@@ -14,6 +15,15 @@ RUN_FIELDS = [
     "best_val_loss", "test_acc", "test_loss", "train_time_sec", "device",
 ]
 ABLATION_FIELDS = RUN_FIELDS + ["input_scale", "init"]
+
+
+_ZPROV = {}
+
+
+def _provided_zscore(Y):
+    if "X" not in _ZPROV:
+        _ZPROV["X"] = load_provided_zscore(Y)
+    return _ZPROV["X"]
 
 
 def config_id(nb, activation, split, use_bn=False, dropout_p=0.0, input_scale="01",
@@ -103,6 +113,10 @@ def run_experiment(X, Y, nb, activation, split, seed, hp, device, use_bn=False,
     splits = make_stratified_splits(X, Y, *SPLITS[split], seed=split_seed)
     if input_scale == "m1":  # {0,1} -> {-1,+1}, as in the lab's Task 7 scaling option
         splits = tuple((2 * x - 1, y) for x, y in splits)
+    elif input_scale == "zprov":  # course-provided z-scored .txt.gz (same images, same split indices)
+        splits = make_stratified_splits(_provided_zscore(Y), Y, *SPLITS[split], seed=split_seed)
+    elif input_scale == "ztrain":
+        splits = zscore_from_train(splits)
     elif input_scale != "01":
         raise ValueError(input_scale)
     seed_everything(seed)

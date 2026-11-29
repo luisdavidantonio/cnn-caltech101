@@ -1,4 +1,5 @@
-"""Lab-defaults ablation: input scaling to [-1,1] and Glorot init (MATLAB defaults), NB=3, 2 splits x 5 seeds."""
+"""Input/init ablation, NB=3, 2 splits x 5 seeds: [-1,1] inputs and Glorot init (lab/MATLAB defaults),
+plus the course-provided z-scored inputs and a train-only z-score (leakage control)."""
 import importlib.util
 import sys
 from pathlib import Path
@@ -17,6 +18,8 @@ VARIANTS = [
     dict(input_scale="m1", init="default"),
     dict(input_scale="01", init="glorot"),
     dict(input_scale="m1", init="glorot"),
+    dict(input_scale="zprov", init="default"),
+    dict(input_scale="ztrain", init="default"),
 ]
 
 

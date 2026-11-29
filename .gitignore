@@ -10,3 +10,4 @@ report/*.out
 report/*.synctex.gz
 report/*.fls
 report/*.fdb_latexmk
+data/*.txt.gz

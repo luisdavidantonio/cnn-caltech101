@@ -214,7 +214,9 @@ def tab_budget(core):
 
 
 LAB_VARIANTS = [("01", "default", "baseline"), ("m1", "default", "inputs $[-1,1]$"),
-                ("01", "glorot", "Glorot init"), ("m1", "glorot", "both (MATLAB-like)")]
+                ("01", "glorot", "Glorot init"), ("m1", "glorot", "both (MATLAB-like)"),
+                ("zprov", "default", "provided z-score"),
+                ("ztrain", "default", "z-score (train only)")]
 
 
 def plateau_epoch(hists, cid, seed, thresh=0.15):

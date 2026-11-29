@@ -24,7 +24,7 @@ python scripts/05_make_figures.py
 cd report && pdflatex main.tex && pdflatex main.tex
 ```
 
-The dataset is downloaded automatically into `data/` on first use.
+Copy the course-provided `caltech101_silhouettes_28.mat`, `caltech101_silhouettes_28_X.txt.gz` and `caltech101_silhouettes_28_Y.txt.gz` into `data/`. The `.mat` is checksum-verified; if it is missing, the identical public copy is downloaded. The `.txt.gz` files are only needed for `scripts/04c_input_init.py`.
 
 ## Headline results (test accuracy, mean ± std over 5 paired seeds)
 
