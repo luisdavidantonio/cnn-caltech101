@@ -1,7 +1,6 @@
 {
   "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
   "machine": "arm64",
-  "processor": "arm",
   "python": "3.15.2",
   "torch": "2.15.0",
   "mps_available": true,
@@ -9,17 +8,15 @@
   "cpu_count": 18,
   "selected_device": "mps",
   "benchmark_epochs": 10,
-  "benchmark_split": "80/10/10",
   "benchmark_batch_size": 64,
   "benchmark": {
     "mps": {
-      "nb1_sec_per_epoch": 0.3322532959020464,
-      "nb3_sec_per_epoch": 0.1884950250008842
+      "nb1_sec_per_epoch": 0.3664,
+      "nb3_sec_per_epoch": 0.1825
     },
     "cpu": {
-      "nb1_sec_per_epoch": 1.492624058300862,
-      "nb3_sec_per_epoch": 1.7933696166001027
+      "nb1_sec_per_epoch": 0.8626,
+      "nb3_sec_per_epoch": 1.1032
     }
-  },
-  "projected_core_grid_hours_80pct_data": 0.26
+  }
 }

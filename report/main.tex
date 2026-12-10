@@ -19,119 +19,98 @@
 \newcommand{\tabdir}{tables}
 \newcommand{\pp}{\,pp}
 
-\title{\vspace{-1.6em}\Large Lab Exercise 2: Convolutional Neural Networks on CalTech~101 Silhouettes\vspace{-0.6em}}
-\author{[Student name]}
+\title{\vspace{-1.6em}\Large Convolutional Neural Networks on CalTech~101 Silhouettes\vspace{-0.6em}}
+\author{Soham Chakraborty, Luis David Landicho Antonio}
 \date{\vspace{-1.2em}}
 
 \begin{document}
 \maketitle
 
 \section{Setup, data and protocol}
-\textbf{Goal.} We study how three factors affect the test accuracy of a small convolutional neural network (CNN) on CalTech~101 Silhouettes: the number of convolutional blocks (NB $\in\{1,3\}$), the non-linear hidden-layer activation (NHL $\in$ \{ReLU, Sigmoid\}) and the train/validation/test split (80/10/10, 40/20/40, 10/10/80). This gives $2\times2\times3=12$ configurations. We then test BatchNorm and Dropout as extensions. Differences in accuracy are given in percentage points (pp).
+\textbf{Goal.} We evaluate how three factors govern CNN test accuracy on CalTech~101 Silhouettes: convolutional depth ($\text{NB}\in\{1,3\}$), hidden activation ($\text{NHL}\in\{\text{ReLU},\text{Sigmoid}\}$), and train/validation/test split (80/10/10, 40/20/40, 10/10/80), giving $2\times2\times3=12$ core configurations. We then test BatchNorm, Dropout, horizontal-flip augmentation, and global average pooling (GAP) as architectural and regularisation extensions. Differences are reported in percentage points (pp).
 
-
-\textbf{Data.} CalTech~101 Silhouettes (Marlin et al.) turns the object outlines of the CalTech~101 image collection into filled black-and-white shapes. We use the full $28{\times}28$ version (\texttt{caltech101\_silhouettes\_28.mat}, the course-provided copy, byte-identical to the public file by SHA-256): 8,671 binary images (784 pixels each) in 101 object classes. The classes are strongly imbalanced: min 31 (\emph{inline skate}), median 59, max 798 (\emph{Airplanes Side 2}, \emph{Motorbikes 16}). Predicting the majority class therefore gives 9.2\% accuracy. The file stores each image as one row of 784 pixels written column by column (MATLAB convention). Read row by row, the images come out transposed, so we reshape and transpose them, and we checked visually that the silhouettes are upright (Fig.~\ref{fig:data}). Object pixels are 0 and background pixels are 1. We use the pixel values $\{0,1\}$ directly, without further normalisation (Sec.~2 tests the lab's $[-1,1]$ scaling), and renumber the labels $1..101$ as $0..100$.
+\textbf{Data.} CalTech~101 Silhouettes (Marlin et al.) provides filled black-and-white object outlines from CalTech~101. We use \texttt{caltech101\_silhouettes\_28.mat}: 8,671 binary $28{\times}28$ images (784 pixels) across 101 classes, encoding object $=0$ and background $=1$, with labels renumbered $0..100$. (We avoid the companion z-scored \texttt{.txt.gz} export because its per-pixel statistics use all 8,671 images and leak test-set information.) Class counts are strongly imbalanced: min 31 (\emph{inline skate}), median 59, max 798 (\emph{Airplanes Side 2}, \emph{Motorbikes 16}; majority-class accuracy $=9.2\%$). Because each row stores pixels column-major (MATLAB convention), reading row-major transposes the shapes; we reshape and transpose each image and verify upright orientation visually (Fig.~\ref{fig:data}).
 
 \begin{figure}[h]
 \centering\includegraphics[width=\columnwidth]{fig0_dataset.pdf}
-\caption{Example inputs after the column-major fix (object = dark).}
+\caption{Sample inputs after column-major orientation fix (object = dark).}
 \label{fig:data}
 \end{figure}
 
-\textbf{Paired repeated runs.} Every configuration is run with seeds $s\in\{0,\dots,4\}$. Seed $s$ creates a \emph{new} stratified train/val/test split (stratified means every subset keeps the class proportions of the full dataset) and also seeds the weight initialisation and batch shuffling. Each ratio therefore gives every model the same five splits. Model differences are \emph{paired}, so they average over both split variance and training variance. We report mean $\pm$ std of test accuracy over the 5 runs, and two-sided paired $t$-tests over the 5 seeds for the main factors. We verified that all 101 classes appear in every subset for all 15 split/seed combinations. Even in 10/10/80 every class has $\ge$3 training images (867 train / 867 val / 6,937 test). The other ratios give 6,935/868/868 (80/10/10) and 3,468/1,734/3,469 (40/20/40).
+\textbf{Paired stratified runs and metrics.} Every configuration runs with five shared seeds $s\in\{0,\dots,4\}$. Each seed generates a stratified train/val/test split and seeds weight initialisation and batch shuffling, so model comparisons within a split are paired across identical data partitions. All 101 classes appear in every subset for all 15 split/seed pairs: even on 10/10/80 (867/867/6,937), every class has $\ge$3 training images; 80/10/10 gives 6,935/868/868 and 40/20/40 gives 3,468/1,734/3,469. We report overall test accuracy (mean $\pm$ std over 5 seeds), paired seed win counts, and balanced test accuracy (macro-recall across all 101 classes) to track rare-class performance under the 26$\times$ imbalance.
 
-\textbf{Architecture.} The network is $[\text{Conv }3{\times}3 \to \text{NHL} \to \text{MaxPool }2{\times}2]^{NB} \to \text{Flatten} \to \text{FC}(101) \to \text{Softmax}$, trained with categorical cross-entropy. Each block is a $3{\times}3$ convolution, the activation NHL and $2{\times}2$ max-pooling with stride 2; FC is a fully connected layer with one output per class. NB=1 uses 128 filters; NB=3 uses 32, 64 and 128. We use \textbf{padding = same}, so only pooling shrinks the maps ($28{\to}14{\to}7{\to}3$). Border pixels, where many silhouette edges sit, keep full $3{\times}3$ support. In our PyTorch implementation the FC layer outputs unnormalised scores (logits), and the loss applies Softmax and cross-entropy in one numerically stable step. This is mathematically identical to a Softmax output layer followed by categorical cross-entropy, and the predicted class is the same. Table~\ref{tab:arch} shows the \emph{parameter paradox}. NB=1 has 12.1$\times$ more parameters than NB=3, and 99.95\% of them sit in the 25,088$\to$101 FC layer. Each of its features sees only a $4{\times}4$-pixel receptive field. NB=3 sees $22{\times}22$ pixels (most of the image) and keeps a small classifier.
+\textbf{Architecture.} The base network is $[\text{Conv }3{\times}3 \to \text{NHL} \to \text{MaxPool }2{\times}2]^{\text{NB}} \to \text{Flatten} \to \text{FC}(101)$ trained with \texttt{CrossEntropyLoss} (numerically stable LogSoftmax + categorical cross-entropy). We use \textbf{same padding} so only $2{\times}2$ pooling shrinks feature maps ($28{\to}14{\to}7{\to}3$) and silhouette borders retain full $3{\times}3$ support. $\text{NB}{=}1$ uses 128 filters; $\text{NB}{=}3$ uses 32, 64, and 128. Table~\ref{tab:arch} highlights the \emph{parameter paradox}: $\text{NB}{=}1$ has 12.1$\times$ more parameters than $\text{NB}{=}3$, with 99.95\% sitting in its $25{,}088{\to}101$ FC layer over $4{\times}4$-pixel local receptive fields, whereas $\text{NB}{=}3$ spans $22{\times}22$ pixels before a compact classifier.
 
 \begin{table}[h]
 \centering\caption{Feature-map sizes and exact trainable-parameter counts.}\label{tab:arch}
 \resizebox{\columnwidth}{!}{\input{\tabdir/tab_arch.tex}}
 \end{table}
 
-\textbf{Training.} Adam ($\beta_1{=}0.9,\beta_2{=}0.999$) runs for at most 100 epochs. Early stopping ends a run once validation loss has not improved by at least $10^{-4}$ for 15 consecutive epochs, but never before epoch 30, so slow-starting Sigmoid networks are not cut off on their initial plateau. We always restore the checkpoint with the \emph{best validation accuracy} (ties broken by lower validation loss) and evaluate it once on the test set. Runs used the GPU of an Apple-Silicon laptop (PyTorch 2.15.0). In a benchmark, one epoch took 0.19\,s for NB=3 and 0.33\,s for NB=1, against 1.79 and 1.49\,s on the CPU. All 110 main runs (60 core + 50 extension runs) trained in 7.7\,min in total.
+\textbf{Step-budget training and hardware.} With batch size 128, one epoch is 55 Adam steps on 80/10/10 but only 7 steps on 10/10/80, so fixed epoch budgets starve slow-starting Sigmoid runs on small splits. We therefore parameterise training in \emph{optimiser steps}: Adam ($\beta_1{=}0.9,\beta_2{=}0.999$) runs for at most 6,000 steps, with early stopping once validation loss fails to drop by $10^{-4}$ for $\ge\max(10\text{ ep},\lceil 800/\text{steps\_per\_ep}\rceil)$ epochs after a 1,200-step warmup. We restore the checkpoint with highest validation accuracy (ties broken by lower validation loss) for a single test evaluation. On Apple Silicon MPS (PyTorch 2.15.0, batch 64), one epoch took 0.18\,s ($\text{NB}{=}3$) and 0.37\,s ($\text{NB}{=}1$) vs.\ 1.10\,s and 0.86\,s on CPU. All 130 main runs (60 core + 70 extension) completed in 16.6\,min.
 
-\textbf{Hyperparameter selection (validation only).} We used one 80/10/10 split (seed 42, distinct from the evaluation seeds) with NB=3 ReLU and \emph{never} evaluated the test set. Stage~A searched learning rate $\times$ batch size with no weight decay. Stage~B tuned L2 weight decay at the Stage~A winner. Table~\ref{tab:hp} gives the best validation accuracy of each run. We chose \textbf{lr $=3{\times}10^{-3}$, batch 128, weight decay $10^{-4}$} (73.8\%). On the same split, a Sigmoid sanity run with these settings peaked at epoch 63 of 81 (69.2\% val), so 100 epochs looked sufficient. One shared set is kept fixed for all configurations, so each comparison changes only the factor under study. Note that Stage~A spans only 70.3--73.6\% on 868 validation images (1 image $=$ 0.12\pp). Many settings are therefore statistically indistinguishable; the choice is reasonable rather than uniquely optimal. The selected batch size and L2 coefficient coincide with the defaults of the lab's MATLAB \texttt{trainingOptions} (\texttt{sgdm}, lr 0.01, batch 128, L2 $10^{-4}$); we use Adam, one of the solvers listed there.
+\textbf{Validation-only pre-search.} On one disjoint 80/10/10 split (seed 42, test set untouched), Stage~A swept ReLU learning rate $\times$ batch size ($\text{wd}{=}0$), Stage~B tuned L2 weight decay, and Stage~C swept Sigmoid learning rate at the selected batch size and weight decay (Table~\ref{tab:hp}). We selected \textbf{batch 128, weight decay $10^{-4}$, lr $=3{\times}10^{-3}$ (ReLU), and lr $=10^{-3}$ (Sigmoid)}. Tuning Sigmoid's learning rate separately avoids penalising it with ReLU's higher step size (70.6\% vs.\ 69.2\% val).
 
 \begin{table}[h]
-\centering\caption{Pre-search: best val.\ accuracy (\%), NB=3 ReLU, 80/10/10, seed 42. Bold = selected.}\label{tab:hp}
+\centering\caption{Validation-only pre-search (80/10/10, seed 42, NB=3): best val.\ accuracy (\%). Bold = selected.}\label{tab:hp}
 \small\input{\tabdir/tab_hparam.tex}
 \end{table}
 
 \section{Core results: 12 configurations}
 \begin{table}[t]
-\centering\caption{Core grid: mean $\pm$ std over 5 paired seeds. ``Best ep.'' = selected checkpoint, ``Epochs'' = epochs run, ``Time'' = training time per run. Bold = best per split.}\label{tab:core}
+\centering\caption{Core grid: mean $\pm$ std over 5 paired seeds (test acc, balanced test acc, best val acc, checkpoint epoch, steps run, train time). Bold = best per split.}\label{tab:core}
 \resizebox{\columnwidth}{!}{\input{\tabdir/tab_core.tex}}
 \end{table}
 
 \begin{figure}[t]
 \centering\includegraphics[width=\columnwidth]{fig1_core_accuracy.pdf}
-\caption{Test accuracy (mean $\pm$ std, 5 paired seeds) for all 12 configurations.}
+\caption{Test accuracy (mean $\pm$ std, 5 paired seeds) for all 12 core configurations.}
 \label{fig:core}
 \end{figure}
 
-Table~\ref{tab:core} and Fig.~\ref{fig:core} give the results. \textbf{NB=3 ReLU is the best configuration on every split}: 73.2\%, 68.0\% and 55.6\%.
+Table~\ref{tab:core} and Fig.~\ref{fig:core} summarise the core grid. \textbf{NB=3 ReLU is best on every split}: 73.2\%, 68.3\%, and 55.7\%.
 
-\textbf{Depth (NB=1 vs NB=3).} With ReLU, three blocks beat one on all splits, despite 12$\times$ fewer parameters. The paired gains are +3.71\pp\ ($p{=}0.0058$), +3.82\pp\ ($p{=}0.0011$) and +2.04\pp\ ($p{=}0.0021$), with 5/5 seed wins each time. The learning curves (Fig.~\ref{fig:curves}b) show why. NB=1 fits the training set almost immediately (96.8\% train accuracy at the selected checkpoint on 80/10/10), but its validation accuracy peaks at epoch 10 and then drifts down. The gap between train and validation accuracy is 26.6\pp\ for NB=1 and 20.9\pp\ for NB=3. NB=1 is essentially a template matcher: a 2.5M-weight linear layer on local $4{\times}4$ patches. NB=3 builds hierarchical, more translation-tolerant shape features. With Sigmoid the depth gain is larger: +13.50\pp\ on 80/10/10 and +11.08\pp\ on 40/20/40. On 10/10/80 it reverses (see below). NB=1 Sigmoid reaches only 62.3\% \emph{training} accuracy at its checkpoint on 80/10/10, so it \emph{underfits}. Its 25,088 non-zero-centred sigmoid outputs feed one linear layer, and with the shared learning rate this optimises poorly within the stopping window.
+\textbf{Depth (NB=1 vs NB=3).} With ReLU, three blocks outperform one across all splits despite 12.1$\times$ fewer parameters, winning 5/5 paired seeds on every split: $+3.71\pm1.55$\pp\ (80/10/10), $+4.13\pm0.74$\pp\ (40/20/40), and $+2.25\pm0.67$\pp\ (10/10/80). Fig.~\ref{fig:curves}b explains why: $\text{NB}{=}1$ memorises the training set rapidly (96.8\% train accuracy at its best 80/10/10 checkpoint, peaking at epoch 10 with a 26.6\pp\ train--val gap), acting as a 2.53M-weight linear template matcher on $4{\times}4$ patches. $\text{NB}{=}3$ learns hierarchical features with wider spatial support (20.9\pp\ gap). With Sigmoid, $\text{NB}{=}3$ beats $\text{NB}{=}1$ by $+11.77\pm1.06$\pp\ (5/5) on 80/10/10 and $+7.92\pm0.75$\pp\ (5/5) on 40/20/40, as $\text{NB}{=}1$ Sigmoid underfits at 75.7\% train accuracy on 80/10/10. On 10/10/80, the step-based budget prevents plateau collapse (every $\text{NB}{=}3$ Sigmoid seed reaches 49.6--51.4\%, 50.5\% mean), yet $\text{NB}{=}1$ Sigmoid slightly edges it out ($51.1\%$ vs.\ $50.5\%$, $-0.60\pm0.74$\pp, 1/5 wins): with 867 training samples, the deep unnormalised sigmoid stack needs 154 epochs on average to converge and still lags.
 
-\textbf{Activation (ReLU vs Sigmoid).} ReLU beats Sigmoid for both depths on all three splits, and in 29 of the 30 seed-level paired comparisons. For NB=1 the gains are +13.39, +11.95 and +3.80\pp\ (all $p{<}0.001$). For NB=3 they are +3.59\pp\ ($p{=}0.022$), +4.69\pp\ ($p{=}0.0045$) and +16.70\pp\ ($p{=}0.096$). The last value is driven by one collapsed seed, discussed below. Sigmoid also trains much more slowly. Deep Sigmoid networks select checkpoints at epochs 57--85 and run 62--90 epochs, while NB=3 ReLU always stops at the 30-epoch minimum (Table~\ref{tab:core}). Fig.~\ref{fig:curves}a shows the cause: NB=3 Sigmoid first sits on a plateau at 9.2\%, i.e.\ it predicts only the most frequent class, for several epochs before it starts to learn. This fits vanishing gradients ($\sigma'\le 0.25$ per stacked block) and non-zero-centred activations.
+\textbf{Activation (ReLU vs Sigmoid).} ReLU beats Sigmoid in all 6 depth/split pairs and in \textbf{30/30} paired seed comparisons: by $+10.48\pm1.14$, $+7.94\pm0.90$, and $+2.41\pm0.65$\pp\ for $\text{NB}{=}1$, and $+2.42\pm2.00$, $+4.15\pm0.96$, and $+5.26\pm0.41$\pp\ for $\text{NB}{=}3$. Even with its own tuned learning rate, Sigmoid learns slowly, selecting checkpoints at epochs 43--154 vs.\ 10--82 for ReLU, and exhibiting an initial majority-class plateau on $\text{NB}{=}3$ (Fig.~\ref{fig:curves}a) from attenuated gradients ($\sigma'\le0.25$) and non-zero-centred activations.
 
-\textbf{Training-set size.} Accuracy falls steadily as training data shrinks. For NB=3 ReLU it goes 73.2 $\to$ 68.0 $\to$ 55.6\%, and the train--val gap widens from 20.9\pp\ to 40.0\pp. All models remain far above chance even with about 8.6 training images per class. The architecture gaps shrink under scarcity (NB=3 vs NB=1 ReLU: 3.71 $\to$ 2.04\pp), because every model becomes data-limited rather than capacity-limited. The low-data regime also exposes the \emph{instability} of deep Sigmoid networks. With 867 training images and batch 128, an epoch is only 7 Adam steps, so the plateau lasts 23--41 epochs. In one seed the network never left it: early stopping fired at epoch 41 at the majority-class 9.2\%. That single run makes the std 16.6\pp. Even without it, depth does not pay off for Sigmoid here: NB=1 Sigmoid (49.8\%) beats NB=3 Sigmoid in all 5 paired seeds (the four runs that escaped the plateau reach 45.4--48.1\%). The deep sigmoid stack is starved of optimisation steps; this is the only depth reversal in the grid.
+\textbf{Training-set size and class imbalance.} Reducing training data from 80\% to 10\% drops $\text{NB}{=}3$ ReLU from 73.2\% to 55.7\% and widens its train--val gap from 20.9\pp\ to 42.0\pp\ (all configs exceed 93\% train accuracy on 10/10/80). Balanced accuracy is consistently 7--15\pp\ lower than overall accuracy (66.0\% vs.\ 73.2\% for $\text{NB}{=}3$ ReLU on 80/10/10; 42.7\% vs.\ 55.7\% on 10/10/80) because rare classes have only 3 training examples at 10\%. Notably, $\text{NB}{=}3$ ReLU's advantage over $\text{NB}{=}1$ ReLU is even larger in balanced accuracy ($+6.06$\pp\ on 80/10/10, $+4.16$\pp\ on 10/10/80), showing that hierarchical features help minority classes most.
 
 \begin{figure*}[t]
 \centering\includegraphics[width=\textwidth]{fig2_learning_curves.pdf}
-\caption{Mean $\pm$ std learning curves on 80/10/10 (curves shown while $\ge$3 of 5 runs are still training; loss on log scale). (a) ReLU converges within a few epochs and then overfits (val.\ loss rises). Sigmoid first sits on the majority-class plateau and then converges slowly. (b) NB=1 reaches near-100\% train accuracy fastest but generalises worse than NB=3.}
+\caption{Mean $\pm$ std learning curves on 80/10/10 (shown while $\ge$3 of 5 seeds remain active; loss on log scale). (a) ReLU converges quickly and then overfits; Sigmoid lingers on an initial plateau before converging slower. (b) NB=1 fits the training set fastest but generalises worse than NB=3.}
 \label{fig:curves}
 \end{figure*}
 
-\textbf{Budget robustness check (diagnostic).} Four NB=3 Sigmoid runs picked a checkpoint at epochs 96--100, and one seed stopped on the plateau. We therefore re-ran NB=3 Sigmoid on all splits with 5 seeds and a longer budget (max 150, min 100 epochs), while the main grid keeps its original protocol (Table~\ref{tab:budget}). The plateaued seed now escapes (48.9\%), so the 10/10/80 result becomes 48.0 $\pm$ 1.2\%, and the other splits gain 0.6--1.3\pp. Every conclusion still holds: even with up to 5$\times$ more epochs than ReLU uses, Sigmoid stays 3.0--7.6\pp\ below NB=3 ReLU.
+\section{Extensions: BN, Dropout, HFlip, and GAP}
+We evaluated seven extensions on 80/10/10 and 10/10/80 (5 paired seeds each, same hyperparameters; Table~\ref{tab:ext}, Fig.~\ref{fig:ext}). BatchNorm2d is placed before the activation (removing conv bias), Dropout ($p{=}0.5$) precedes FC, horizontal flip applies with probability 0.5 per training image, and GAP replaces Flatten on $\text{NB}{=}1$.
 
 \begin{table}[h]
-\centering\caption{NB=3 Sigmoid: original budget (max/min epochs 100/30) vs.\ extended (150/100). Test acc.\ (\%), 5 seeds.}\label{tab:budget}
-\resizebox{\columnwidth}{!}{\input{\tabdir/tab_budget.tex}}
-\end{table}
-
-\textbf{Lab-default input scaling and initialisation (diagnostic).} The lab's MATLAB CNN (Task~8) has two defaults that our PyTorch baseline lacks and that matter for sigmoids: its input layer zero-centres the images, and its convolutional and FC layers use Glorot initialisation. The lab also suggests scaling inputs to $[-1,1]$. We therefore re-ran NB=3 with inputs mapped $\{0,1\}\to\{-1,+1\}$, with Glorot-uniform weights (zero biases), and with both, on 80/10/10 and 10/10/80 (5 paired seeds, same hyperparameters; Table~\ref{tab:lab}). Both changes mainly help Sigmoid. With both, it leaves the plateau after 4.2 epochs on average instead of 12.0 (80/10/10) and after 13.8 instead of 32.2 (10/10/80). No seed collapses, and test accuracy rises by +2.93\pp\ ($p{=}0.04$) and +10.16\pp\ (5/5 seeds). ReLU gains less (+1.87\pp, $p{=}0.029$; +1.31\pp, $p{<}0.001$), mostly from Glorot initialisation. ReLU still beats Sigmoid in the MATLAB-like setting, by 2.53\pp\ ($p{=}0.008$) and 7.86\pp\ ($p{=}0.00012$). So the activation conclusion does not depend on preprocessing, but part of Sigmoid's slow start does. The 10/10/80 depth reversal for Sigmoid also shrinks to 0.7\pp\ (49.1 vs.\ 49.8\%). The course also provides a text version of the data in which every pixel is z-scored over all 8,671 images. Used as given, it behaves like the other centred inputs: Sigmoid's 10/10/80 collapse disappears (+10.4\pp) and the 80/10/10 plateau drops to 4.4 epochs, while ReLU changes by at most +0.4\pp. Its statistics include the test images, so we also z-scored with training-split statistics only. The two differ by at most 0.5\pp\ (all $p{\ge}0.26$), so this leakage is negligible here. ReLU still wins with these inputs (+3.18\pp, $p{=}0.014$; +6.69\pp, $p{=}0.0011$).
-
-\begin{table}[h]
-\centering\caption{NB=3 with the lab's MATLAB defaults and the course-provided z-scored inputs: test acc.\ (\%, 5 seeds), $\Delta$ vs.\ our baseline, and ``Plat.'' = mean first epoch with val.\ accuracy above 15\% (majority class: 9.2\%).}\label{tab:lab}
-\resizebox{\columnwidth}{!}{\input{\tabdir/tab_lab_defaults.tex}}
-\end{table}
-
-\section{Extensions: BatchNorm and Dropout}
-We ran five extra configurations on a data-rich split (80/10/10) and a data-poor one (10/10/80), each with 5 paired seeds and the same hyperparameters: NB=3 Sigmoid + BN; NB=3 ReLU + BN, + Dropout and + BN + Dropout; and NB=1 ReLU + Dropout. BatchNorm2d goes after every convolution (which then has no bias); Dropout ($p{=}0.5$) goes before the FC layer. Table~\ref{tab:ext} and Fig.~\ref{fig:ext} show the results.
-
-\begin{table}[h]
-\centering\caption{Ablations: test accuracy (\%, mean $\pm$ std over 5 seeds) and $\Delta$ vs.\ the core baseline on the same splits.}\label{tab:ext}
+\centering\caption{Extensions: test accuracy (\%, mean $\pm$ std), $\Delta$ vs.\ same-split baseline, and balanced accuracy (\%).}\label{tab:ext}
 \resizebox{\columnwidth}{!}{\input{\tabdir/tab_extensions.tex}}
 \end{table}
 
 \begin{figure*}[t]
 \centering\includegraphics[width=\textwidth]{fig3_extensions.pdf}
-\caption{Effect of BatchNorm and Dropout ($p{=}0.5$) on test accuracy, mean $\pm$ std over 5 paired seeds.}
+\caption{Effect of BatchNorm, Dropout ($p{=}0.5$), horizontal-flip augmentation, and GAP on test accuracy (mean $\pm$ std, 5 seeds).}
 \label{fig:ext}
 \end{figure*}
 
-\textbf{BatchNorm rescues Sigmoid.} With BN, NB=3 Sigmoid gains +5.1\pp\ on 80/10/10 (74.7\%, above the plain ReLU baseline of 73.2\%) and +17.5\pp\ on 10/10/80. On 10/10/80 the std falls from 16.6 to 0.6\pp\ and no seed collapses. Normalising pre-activations keeps the sigmoid near its high-gradient linear region, which removes the initial plateau. \textbf{BN also helps ReLU}: +3.6\pp\ and +4.4\pp. \textbf{Dropout} helps NB=3 ReLU when data is plentiful (+3.0\pp) but barely helps it with scarce data (+0.9\pp). Combined, BN+Dropout gives the best and most stable 80/10/10 result (77.3 $\pm$ 0.2\%). On 10/10/80, BN alone (60.0\%) is as good as BN+Dropout (59.7\%). Surprisingly, \textbf{Dropout does not fix NB=1} ($-0.8$\pp, $-0.1$\pp). Its overfitting comes from the architecture: a huge FC layer on local features. Randomly masking inputs to that layer does not add the missing spatial hierarchy.
+\textbf{BatchNorm is the single strongest improvement.} Adding BN boosts $\text{NB}{=}3$ Sigmoid by $+3.6$\pp\ on 80/10/10 (74.4\%, beating plain ReLU) and $+8.3$\pp\ on 10/10/80 (58.8\%, balanced $+9.3$\pp), centering pre-activations into the sigmoid's linear regime. BN also raises $\text{NB}{=}3$ ReLU by $+3.6$\pp\ (76.8\%) and $+5.8$\pp\ (61.6\%, balanced 49.5\%).
+
+\textbf{Dropout and augmentation.} Dropout helps $\text{NB}{=}3$ ReLU ($+2.3$\pp\ / $+1.8$\pp), and \textbf{BN + Dropout} achieves our best 80/10/10 accuracy at \textbf{77.4 $\pm$ 0.5\%} (71.6\% balanced) while matching BN alone on 10/10/80 (61.5\% vs.\ 61.6\%). Dropout does \textbf{not} fix $\text{NB}{=}1$ ($-0.8$\pp, $-0.1$\pp): masking 25,088 local patch features cannot supply missing spatial hierarchy. Adding random horizontal flips to BN+Dropout actually \emph{lowers} accuracy ($-1.4$\pp\ on 80/10/10, $-2.7$\pp\ on 10/10/80), because many CalTech~101 silhouettes have canonical orientation (faces, vehicles, instruments).
+
+\textbf{GAP proves the parameter paradox.} Replacing $\text{NB}{=}1$'s 2.53M-weight Flatten+FC with Global Average Pooling shrinks total parameters 177$\times$ (to 14,309, Table~\ref{tab:arch}) but collapses accuracy to 40.4\% ($-29.1$\pp) on 80/10/10 and 38.1\% ($-15.4$\pp) on 10/10/80. Averaging 128 $4{\times}4$ edge maps discards all spatial layout; $\text{NB}{=}1$ depends on its massive FC layer to memorise global silhouette positions.
 
 \section{Conclusions}
 \begin{itemize}
-\item \textbf{Depth beats width:} NB=3 (209,125 parameters) beats NB=1 (2,535,269) on all 3 splits with ReLU, by 2.0--3.8\pp\ ($p{\le}0.006$, 5/5 seeds). Hierarchical features and receptive field matter more than parameter count.
-\item \textbf{ReLU beats Sigmoid} in all 6 depth/split settings and 29 of 30 paired seeds (+3.6 to +13.4\pp\ excluding the collapsed run). Deep Sigmoid networks need 2--3$\times$ more epochs, and with 10\% training data they can stay stuck at the majority-class plateau and even lose to NB=1. Zero-centred $[-1,1]$ inputs with Glorot initialisation (the lab's MATLAB defaults) shorten the plateau and narrow, but do not close, the gap.
-\item \textbf{Less data hurts everyone:} NB=3 ReLU drops from 73.2\% to 55.6\% as the training share goes from 80\% to 10\%. Generalisation gaps widen and architecture gaps narrow.
-\item \textbf{BatchNorm is the most effective single addition} (+3.6 to +17.5\pp). It removes Sigmoid's optimisation problem; the best model is NB=3 ReLU + BN + Dropout at 77.3 $\pm$ 0.2\%.
+\item \textbf{Depth beats width:} $\text{NB}{=}3$ (209k params) beats $\text{NB}{=}1$ (2.54M params) on all splits with ReLU ($+2.3$ to $+4.1$\pp, 15/15 seeds). Collapsing $\text{NB}{=}1$'s FC layer via GAP loses 29.1\pp, confirming $\text{NB}{=}1$ relies on spatial template memorisation rather than hierarchical features.
+\item \textbf{ReLU beats Sigmoid} in all 30/30 paired seeds ($+2.4$ to $+10.5$\pp) and converges 2--4$\times$ faster in optimiser steps, even with per-activation LR and a step-based budget that eliminates Sigmoid plateau collapse.
+\item \textbf{Data scarcity hits rare classes hardest:} shrinking training data from 80\% to 10\% drops $\text{NB}{=}3$ ReLU from 73.2\% to 55.7\% overall and 66.0\% to 42.7\% balanced accuracy.
+\item \textbf{BatchNorm + Dropout} yields the top 80/10/10 model (77.4 $\pm$ 0.5\%, 71.6\% balanced) and lifts $\text{NB}{=}3$ ReLU on 10/10/80 to 61.5\%; BN rescues Sigmoid ($+3.6$ / $+8.3$\pp), while horizontal-flip augmentation hurts canonical shapes.
 \end{itemize}
 
-\textbf{Justification summary.} Paired, stratified splits isolate model effects despite strong class imbalance. Stratification keeps every class in every subset. Tuning used only the validation set, on a separate seed, so the test sets stay unbiased. Selecting the best-validation-accuracy checkpoint matches the reported metric. A shared hyperparameter set is a deliberate control: it may disadvantage NB=1 and Sigmoid, which we expose with the train-accuracy and budget diagnostics instead of re-tuning per configuration.
+\textbf{Justification and limitations.} Paired stratified splits control class imbalance across runs; validation-only pre-search on a separate seed keeps test sets unbiased; step-based budgets prevent step starvation on 10\% splits; and evaluating ReLU and Sigmoid at their own tuned LRs isolates activation dynamics from step-size mismatch. Limitations: pre-search used one seed, MPS kernels are not bit-wise deterministic, and $n{=}5$ gives moderate run variance.
 
-\textbf{Limitations.} The hyperparameter search uses a single seed (differences of about 1\pp\ are within noise). MPS kernels are not bit-wise deterministic. $n{=}5$ gives limited test power. Unlike MATLAB, PyTorch's weight decay also penalises biases (a negligible difference at $10^{-4}$).
-
-\textbf{Source files and reproduction.} The Python/PyTorch code is submitted with this report. Running the scripts in order regenerates every log, figure and table shown here:
-{\raggedright\small
-\begin{itemize}
-\item \texttt{src/dataset.py}: course-provided data (checksum-verified), orientation fix, z-scoring, stratified 3-way splits, device-resident loaders.
-\item \texttt{src/models.py}: \texttt{SilhouetteCNN} (NB, activation, BN, Dropout, Glorot init).
-\item \texttt{src/train.py}: Adam training, early stopping, best-checkpoint restore, test evaluation.
-\item \texttt{src/utils.py}: device, seeding, logging. \texttt{tests/test\_sanity.py}: shape, split and parameter-count tests.
-\item \texttt{scripts/01\_eda\_benchmark.py}, \texttt{02\_hparam\_search.py}, \texttt{03\_core\_grid.py}, \texttt{04\_extensions.py}, \texttt{04b\_sigmoid\_budget.py}, \texttt{04c\_input\_init.py}, \texttt{05\_make\_figures.py}.
-\end{itemize}}
+\textbf{Code and reproduction.} All experiments, tests, and figures live in three self-contained files at the repository root: \texttt{run.py} (dataset, \texttt{SilhouetteCNN}, step-budget training, CLI stages \texttt{bench}, \texttt{search}, \texttt{core}, \texttt{ext}), \texttt{analyze.py} (tables/figures), and \texttt{test\_run.py} (unit checks via \texttt{pytest -q}).
 
 \end{document}

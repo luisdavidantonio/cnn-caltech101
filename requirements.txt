@@ -4,6 +4,4 @@ scipy
 scikit-learn
 pandas
 matplotlib
-seaborn
-pypdf
 pytest

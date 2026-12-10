@@ -1,23 +1,19 @@
 {
-  "max_epochs": 100,
-  "min_epochs": 30,
-  "patience": 15,
+  "min_steps": 1200,
+  "patience_steps": 800,
+  "max_steps": 6000,
   "min_delta": 0.0001,
-  "lr": 0.003,
   "batch_size": 128,
   "weight_decay": 0.0001,
+  "lr_by_act": {
+    "relu": 0.003,
+    "sigmoid": 0.001
+  },
   "optimizer": "Adam",
   "betas": [
     0.9,
     0.999
   ],
   "search_split": "80/10/10",
-  "search_seed": 42,
-  "selection": "max best_val_acc, ties -> min best_val_loss",
-  "sigmoid_check": {
-    "epochs_run": 81,
-    "best_epoch": 63,
-    "best_val_acc": 0.6923963133640553,
-    "best_val_loss": 1.2464672327041626
-  }
+  "search_seed": 42
 }

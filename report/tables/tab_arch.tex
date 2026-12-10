@@ -1,5 +1,6 @@
-\begin{tabular}{@{}clrrrr@{}}\toprule
+\begin{tabular}{@{}llrrrr@{}}\toprule
 NB & Feature maps after pool & Flat & Conv params & FC params & Total \\\midrule
 1 & 128$\times$14$\times$14 & 25,088 & 1,280 & 2,533,989 & 2,535,269 \\
+1+GAP & 128$\times$14$\times$14 $\to$ GAP(128) & 128 & 1,280 & 13,029 & 14,309 \\
 3 & 32$\times$14$\times$14 $\to$ 64$\times$7$\times$7 $\to$ 128$\times$3$\times$3 & 1,152 & 92,672 & 116,453 & 209,125 \\
 \bottomrule\end{tabular}
