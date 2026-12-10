@@ -165,7 +165,7 @@ def tab_extensions(get):
             for split in EXT_SPLITS:
                 r, b = get(split, vkey), get(split, base_key)
                 d = (r.test_m - b.test_m) * 100
-                cells += [pm(r.test_m, r.test_s), "--" if vi == 0 else f"{d:+.1f}", f"{r.bal_m * 100:.1f}"]
+                cells += [pm(r.test_m, r.test_s), "--" if vi == 0 else f"${d:+.1f}$", f"{r.bal_m * 100:.1f}"]
             body += f"{base_name if vi == 0 else ''} & {vname} & " + " & ".join(cells) + " \\\\\n"
         if gi < len(EXT_ROWS) - 1:
             body += "\\midrule\n"

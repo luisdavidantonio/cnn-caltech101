@@ -1,3 +1,4 @@
+"""Unit tests for dataset splitting, model construction, batching, and step-budget training."""
 import numpy as np
 import pytest
 import torch

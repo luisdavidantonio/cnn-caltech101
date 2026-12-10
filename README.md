@@ -2,18 +2,18 @@
 
 Controlled CNN study on `caltech101_silhouettes_28.mat` (8,671 binary 28×28 silhouettes, 101 classes) in PyTorch.
 
-Core grid: depth (`NB=1` vs `NB=3`) × activation (ReLU vs Sigmoid) × split (80/10/10, 40/20/40, 10/10/80), 5 paired seeds each, plus BatchNorm, Dropout, Horizontal-Flip, and Global Average Pooling extensions.
+Core grid: convolutional blocks (`NB=1` vs `NB=3`) × activation (ReLU vs Sigmoid) × split (80/10/10, 40/20/40, 10/10/80), 5 paired seeds each, plus BatchNorm, Dropout, Horizontal-Flip, and Global Average Pooling extensions.
 
 ## Structure
 
 - `run.py` — dataset loader, `SilhouetteCNN`, step-budget Adam training, and CLI stages (`bench`, `search`, `core`, `ext`, `all`)
 - `analyze.py` — generates PDF figures, LaTeX tables in `report/`, and summary metrics from `results/runs.csv`
 - `test_run.py` — unit tests for shapes, param counts, splits, batching, step-budget early stopping, and atomic JSON writes
-- `report/main.tex` — 4-page summary report (`report/main.pdf`)
+- `report/main.tex` — summary report (`report/main.pdf`)
 
 ## Setup & Reproduce
 
-`caltech101_silhouettes_28.mat` is not bundled; copy it into `data/caltech101_silhouettes_28.mat` before running `pytest -q`, `python run.py --stage all` (also accepts `--data PATH`), or `python analyze.py`.
+Place `caltech101_silhouettes_28.mat` in `data/caltech101_silhouettes_28.mat` before running `pytest -q`, `python run.py --stage all` (also accepts `--data PATH`), or `python analyze.py`.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
