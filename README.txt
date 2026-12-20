@@ -6,21 +6,22 @@ Contents
 - code/train.py          Data loading, splitting, hyperparameter search, training, and evaluation
 - code/plot.py           Summary tables and PDF figure generation
 - code/requirements.txt  Python dependencies
+- data/                  Location for the dataset (not included)
 
 Reproducing the experiments
 1. Download caltech101_silhouettes_28.mat from
    https://people.cs.umass.edu/~marlin/data.shtml
-   and place it in code/data/ (or pass --data PATH to the scripts).
+   and place it in data/ (or pass --data PATH to the scripts).
 
 2. Create a virtual environment and install dependencies:
 
-   cd code
    python -m venv .venv
    source .venv/bin/activate        # On Windows: .venv\Scripts\activate
-   python -m pip install -r requirements.txt
+   python -m pip install -r code/requirements.txt
 
 3. Run all training stages (hyperparameter search, core grid, and extensions):
 
+   cd code
    python train.py --stage all
 
    Optional flags: --device {cpu,cuda,mps}, --seeds 0 1 2 3 4,
