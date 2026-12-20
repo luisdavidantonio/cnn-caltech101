@@ -3,22 +3,7 @@ __pycache__/
 .venv/
 .DS_Store
 data/*.mat
-results/checkpoints/
-report/*.aux
-report/*.log
-report/*.out
-report/*.synctex.gz
-report/*.fls
-report/*.fdb_latexmk
 data/*.txt.gz
-
-# Local resume copies. The consolidated results are versioned.
-results/grouped/journals/
-
-# Keep the earlier full project archive local. The final ZIP is in submission/.
-/cnn_caltech101_submission.zip
-/submission/CNN_Caltech101_Chakraborty_Antonio*/
-
-# Local experiments and notebook exports
-/results/reproduction/
-/caltech101_colab/
+code/data/
+code/results/
+code/figures/
