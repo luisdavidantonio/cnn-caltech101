@@ -2,13 +2,14 @@
 import argparse
 import copy
 import csv
+import hashlib
 import json
 import math
 import os
 import platform
 import random
-import sys
 import time
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -20,12 +21,13 @@ from sklearn.model_selection import train_test_split
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DATA = ROOT / "data" / "caltech101_silhouettes_28.mat"
-RESULTS = ROOT / "results"
+RESULTS = ROOT / "results" / "grouped"
+BUDGET = dict(min_steps=1200, patience_steps=800, max_steps=6000, min_delta=1e-4)
 SPLITS = {"80/10/10": (0.8, 0.1, 0.1), "40/20/40": (0.4, 0.2, 0.4), "10/10/80": (0.1, 0.1, 0.8)}
 SEEDS = [0, 1, 2, 3, 4]
 CHANNELS = {1: [128], 3: [32, 64, 128]}
 RUN_FIELDS = [
-    "stage", "config_id", "nb", "activation", "split", "use_bn", "dropout_p", "use_gap",
+    "stage", "partition", "config_id", "nb", "activation", "split", "use_bn", "dropout_p", "use_gap",
     "augment", "seed", "num_params", "lr", "batch_size", "weight_decay", "steps_run",
     "epochs_run", "best_epoch", "best_val_acc", "best_val_loss", "test_acc", "test_bal_acc",
     "test_loss", "train_time_sec", "device",
@@ -69,25 +71,6 @@ def load_json(path, default=None):
         return json.load(f)
 
 
-def append_csv_row(row, path, fieldnames):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    new = not path.exists()
-    with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fieldnames)
-        if new:
-            w.writeheader()
-        w.writerow({k: row[k] for k in fieldnames})
-
-
-def read_csv_rows(path):
-    path = Path(path)
-    if not path.exists():
-        return []
-    with open(path, newline="") as f:
-        return list(csv.DictReader(f))
-
-
 def load_silhouettes(path=DEFAULT_DATA):
     path = Path(path)
     if not path.exists():
@@ -102,17 +85,106 @@ def load_silhouettes(path=DEFAULT_DATA):
     return X, Y, classnames
 
 
-def make_splits(X, Y, ratios, seed):
+def image_groups(X, Y):
+    """Treat every copy of a binary silhouette as a single sampling unit."""
+    if not np.all((X == 0) | (X == 1)):
+        raise ValueError("Expected binary images")
+    keys = np.packbits(X.reshape(len(X), -1).astype(np.uint8), axis=1)
+    groups = defaultdict(list)
+    for i, key in enumerate(keys):
+        groups[key.tobytes()].append(i)
+    for g in groups.values():
+        if len(g) > 1 and len(set(Y[g])) != 1:
+            raise ValueError("Identical images have conflicting labels")
+    return list(groups.values())
+
+
+def split_indices(X, Y, ratios, seed, groups=None):
+    """Keep the original stratified sample sizes while assigning duplicates together.
+
+    First compute class quotas, then place repeated images and fill with singletons.
+    A group can exceed a class quota (25 copies in a class of 52). Restore exact
+    split sizes with the singleton moves that least increase squared class error.
+    """
     train_r, val_r, test_r = ratios
-    assert abs((train_r + val_r + test_r) - 1.0) < 1e-9
-    X_tv, X_te, Y_tv, Y_te = train_test_split(X, Y, test_size=test_r, stratify=Y, random_state=seed)
-    X_tr, X_va, Y_tr, Y_va = train_test_split(
-        X_tv, Y_tv, test_size=val_r / (train_r + val_r), stratify=Y_tv, random_state=seed + 1000
-    )
-    n_cls = len(np.unique(Y))
-    for name, y in (("train", Y_tr), ("val", Y_va), ("test", Y_te)):
-        assert len(np.unique(y)) == n_cls, f"{name} split is missing classes"
-    return (X_tr, Y_tr), (X_va, Y_va), (X_te, Y_te)
+    if not math.isclose(sum(ratios), 1.0):
+        raise ValueError("Invalid split ratios")
+    tv, te = train_test_split(np.arange(len(Y)), test_size=test_r, stratify=Y, random_state=seed)
+    tr, va = train_test_split(tv, test_size=val_r / (train_r + val_r),
+                              stratify=Y[tv], random_state=seed + 1000)
+    target = np.stack([np.bincount(Y[i], minlength=int(Y.max()) + 1) for i in (tr, va, te)], axis=1)
+    if target.min() < 1:
+        raise ValueError("Each class needs at least one row per subset")
+    groups = image_groups(X, Y) if groups is None else groups
+    rng = np.random.default_rng(seed)
+    singles = defaultdict(list)
+    repeated = []
+    for g in groups:
+        if len(g) == 1:
+            singles[Y[g[0]]].append(g[0])
+        else:
+            repeated.append(g)
+
+    parts = [[], [], []]
+    fixed = np.zeros_like(target)
+    for g in sorted(repeated, key=len, reverse=True):
+        c = Y[g[0]]
+        room = target[c] - fixed[c]
+        fits = np.flatnonzero(room >= len(g))
+        if len(fits):
+            j = rng.choice(fits, p=room[fits] / room[fits].sum())
+        else:
+            j = rng.choice(np.flatnonzero(room == room.max()))
+        parts[j].extend(g)
+        fixed[c, j] += len(g)
+
+    counts = np.maximum(fixed, target)
+    floor = np.maximum(fixed, 1)
+    for c in range(len(counts)):
+        while counts[c].sum() > target[c].sum():
+            eligible = np.flatnonzero(counts[c] > floor[c])
+            if not len(eligible):
+                raise ValueError("Impossible to represent every class with intact groups")
+            diff = (counts - target)[c, eligible]
+            counts[c, rng.choice(eligible[diff == diff.max()])] -= 1
+    delta = (counts - target).sum(axis=0)
+    while delta.any():
+        src, dst = delta.argmax(), delta.argmin()
+        eligible = np.flatnonzero(counts[:, src] > floor[:, src])
+        if not len(eligible):
+            raise ValueError("Cannot balance subsets without splitting a group")
+        err = (counts - target)[eligible]
+        cost = err[:, dst] - err[:, src]
+        c = rng.choice(eligible[cost == cost.min()])
+        counts[c, src] -= 1
+        counts[c, dst] += 1
+        delta[src] -= 1
+        delta[dst] += 1
+
+    for c, sizes in enumerate(counts - fixed):
+        pool = rng.permutation(singles[c]).astype(int)
+        for part, ids in zip(parts, np.split(pool, sizes.cumsum()[:-1])):
+            part.extend(ids.tolist())
+    ids = tuple(rng.permutation(p) for p in parts)
+    validate_partition(ids, Y, groups)
+    return ids
+
+
+def validate_partition(ids, Y, groups):
+    flat = np.concatenate(ids)
+    if not np.array_equal(np.sort(flat), np.arange(len(Y))):
+        raise ValueError("Overlapping or missing rows")
+    subset = np.empty(len(Y), dtype=int)
+    for j, part in enumerate(ids):
+        if len(np.unique(Y[part])) != len(np.unique(Y)):
+            raise ValueError("Missing classes")
+        subset[part] = j
+    if any(len(g) > 1 and np.any(subset[g] != subset[g[0]]) for g in groups):
+        raise ValueError("Duplicate images crossed subsets")
+
+
+def make_splits(X, Y, ratios, seed):
+    return tuple((X[i], Y[i]) for i in split_indices(X, Y, ratios, seed))
 
 
 def iter_batches(x, y, batch_size, shuffle=False, generator=None):
@@ -190,6 +262,7 @@ def train_one_epoch(model, x, y, batch_size, criterion, optimizer, generator, au
 
 def fit(model, tr, va, lr, weight_decay, batch_size, seed, min_steps=1200, patience_steps=800,
         max_steps=6000, min_delta=1e-4, augment=False):
+    """Check validation at epoch boundaries. The minimum budget gates stopping only."""
     dev = next(model.parameters()).device
     x_tr, y_tr = torch.from_numpy(tr[0]).to(dev), torch.from_numpy(tr[1]).to(dev)
     x_va, y_va = torch.from_numpy(va[0]).to(dev), torch.from_numpy(va[1]).to(dev)
@@ -245,8 +318,9 @@ def config_id(nb, activation, split, use_bn=False, dropout_p=0.0, use_gap=False,
     return cid
 
 
-def run_experiment(X, Y, stage, cfg, seed, hp, device, evaluate_test=True):
-    tr, va, te = make_splits(X, Y, SPLITS[cfg["split"]], seed=seed)
+def run_experiment(parts, stage, cfg, seed, hp, device):
+    # A search receives only two subsets. Test data enters after checkpoint selection.
+    tr, va = parts[:2]
     seed_everything(seed)
     lr = cfg["lr"] if "lr" in cfg else hp["lr_by_act"][cfg["activation"]]
     bs = cfg["batch_size"] if "batch_size" in cfg else hp["batch_size"]
@@ -263,12 +337,12 @@ def run_experiment(X, Y, stage, cfg, seed, hp, device, evaluate_test=True):
         max_steps=hp["max_steps"], min_delta=hp["min_delta"],
         augment=cfg.get("augment", False),
     )
-    if device.type == "mps":
-        torch.mps.synchronize()
+    synchronize(device)
     train_time = time.perf_counter() - t0
 
-    test_loss = test_acc = test_bal_acc = float("nan")
-    if evaluate_test:
+    test_loss = test_acc = test_bal_acc = None
+    if stage in ("core", "ext"):
+        te = parts[2]
         x_te = torch.from_numpy(te[0]).to(device)
         y_te = torch.from_numpy(te[1]).to(device)
         test_loss, test_acc, test_bal_acc = evaluate(model, x_te, y_te, nn.CrossEntropyLoss())
@@ -279,7 +353,7 @@ def run_experiment(X, Y, stage, cfg, seed, hp, device, evaluate_test=True):
         use_gap=cfg.get("use_gap", False), augment=cfg.get("augment", False),
     )
     row = {
-        "stage": stage, "config_id": cid, "nb": cfg["nb"], "activation": cfg["activation"],
+        "stage": stage, "partition": partition_key(cfg["split"], seed), "config_id": cid, "nb": cfg["nb"], "activation": cfg["activation"],
         "split": cfg["split"], "use_bn": cfg.get("use_bn", False),
         "dropout_p": cfg.get("dropout_p", 0.0), "use_gap": cfg.get("use_gap", False),
         "augment": cfg.get("augment", False), "seed": seed, "num_params": count_params(model),
@@ -290,7 +364,25 @@ def run_experiment(X, Y, stage, cfg, seed, hp, device, evaluate_test=True):
     return row, hist
 
 
-def stage_bench(X, Y, names, device):
+def synchronize(device):
+    if device.type == "mps":
+        torch.mps.synchronize()
+    elif device.type == "cuda":
+        torch.cuda.synchronize()
+
+
+def benchmark_epoch(model, tr, va, device, epochs=10, batch=64):
+    """Time complete epochs, including validation, using the actual epoch count."""
+    budget = epochs * math.ceil(len(tr[1]) / batch)
+    synchronize(device)
+    start = time.perf_counter()
+    _, _, info = fit(model, tr, va, lr=1e-3, weight_decay=0.0, batch_size=batch, seed=0,
+                     min_steps=budget, max_steps=budget, patience_steps=budget)
+    synchronize(device)
+    return round((time.perf_counter() - start) / info["epochs_run"], 4), info["epochs_run"]
+
+
+def stage_bench(X, Y, names, device, results):
     counts = np.bincount(Y, minlength=101)
     order = np.argsort(counts)[::-1]
     save_json({
@@ -306,7 +398,7 @@ def stage_bench(X, Y, names, device):
             s: [int(np.bincount(p[1], minlength=101).min()) for p in make_splits(X, Y, r, 0)]
             for s, r in SPLITS.items()
         },
-    }, RESULTS / "eda_summary.json")
+    }, results / "eda_summary.json")
 
     tr, va, _ = make_splits(X, Y, SPLITS["80/10/10"], seed=0)
     devices = [device] + ([torch.device("cpu")] if device.type != "cpu" else [])
@@ -316,92 +408,20 @@ def stage_bench(X, Y, names, device):
         for nb in (1, 3):
             seed_everything(0)
             m = SilhouetteCNN(nb, "relu").to(d)
-            t0 = time.perf_counter()
-            fit(m, tr, va, lr=1e-3, weight_decay=0.0, batch_size=64, seed=0,
-                min_steps=550, max_steps=550, patience_steps=550)
-            if d.type == "mps":
-                torch.mps.synchronize()
-            bench[d.type][f"nb{nb}_sec_per_epoch"] = round((time.perf_counter() - t0) / 10, 4)
+            seconds, epochs = benchmark_epoch(m, tr, va, d)
+            bench[d.type][f"nb{nb}_sec_per_epoch"] = seconds
+            bench[d.type][f"nb{nb}_epochs"] = epochs
 
     info = {
         "platform": platform.platform(), "machine": platform.machine(),
         "python": platform.python_version(), "torch": torch.__version__,
         "mps_available": torch.backends.mps.is_available(),
         "cuda_available": torch.cuda.is_available(), "cpu_count": os.cpu_count(),
-        "selected_device": device.type, "benchmark_epochs": 10, "benchmark_batch_size": 64,
+        "selected_device": device.type, "benchmark_epochs": epochs, "benchmark_batch_size": 64,
         "benchmark": bench,
     }
-    save_json(info, RESULTS / "env_info.json")
+    save_json(info, results / "env_info.json")
     print(json.dumps(info, indent=2), flush=True)
-
-
-def stage_search(X, Y, device):
-    base_hp = {"min_steps": 1200, "patience_steps": 800, "max_steps": 6000, "min_delta": 1e-4}
-    csv_path, hist_path = RESULTS / "runs.csv", RESULTS / "histories.json"
-    rows = [r for r in read_csv_rows(csv_path) if not r["stage"].startswith("search_")]
-    histories = load_json(hist_path, {})
-
-    def run_s(stage, act, lr, bs, wd):
-        cid = f"{stage}_nb3_{act}_lr{lr:g}_bs{bs}_wd{wd:g}"
-        cfg = {"nb": 3, "activation": act, "split": "80/10/10", "lr": lr,
-               "batch_size": bs, "weight_decay": wd, "config_id": cid}
-        row, hist = run_experiment(X, Y, stage, cfg, seed=42, hp=base_hp, device=device,
-                                   evaluate_test=False)
-        rows.append(row)
-        histories[f"{cid}_s42"] = hist
-        print(f"[{stage}] {act} lr={lr:g} bs={bs} wd={wd:g} -> val_acc={row['best_val_acc']:.4f} "
-              f"val_loss={row['best_val_loss']:.4f} ep={row['best_epoch']}/{row['epochs_run']}", flush=True)
-        return row
-
-    best_of = lambda rs: max(rs, key=lambda r: (r["best_val_acc"], -r["best_val_loss"]))
-    a = best_of([run_s("search_A", "relu", lr, bs, 0.0)
-                 for lr in (1e-4, 5e-4, 1e-3, 3e-3) for bs in (32, 64, 128)])
-    b = best_of([a] + [run_s("search_B", "relu", a["lr"], a["batch_size"], wd)
-                       for wd in (1e-4, 5e-4, 1e-3)])
-    c = best_of([run_s("search_C", "sigmoid", lr, b["batch_size"], b["weight_decay"])
-                 for lr in (5e-4, 1e-3, 3e-3, 1e-2)])
-
-    save_json(histories, hist_path)
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_csv = csv_path.with_suffix(".csv.tmp")
-    with open(tmp_csv, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=RUN_FIELDS)
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: r[k] for k in RUN_FIELDS})
-    os.replace(tmp_csv, csv_path)
-
-    best = base_hp | {
-        "batch_size": int(b["batch_size"]), "weight_decay": float(b["weight_decay"]),
-        "lr_by_act": {"relu": float(b["lr"]), "sigmoid": float(c["lr"])},
-        "optimizer": "Adam", "betas": [0.9, 0.999],
-        "search_split": "80/10/10", "search_seed": 42,
-    }
-    save_json(best, RESULTS / "best_hparams.json")
-    print("Selected:", best, flush=True)
-
-
-def run_grid(X, Y, stage, configs, device):
-    hp = load_json(RESULTS / "best_hparams.json")
-    if hp is None:
-        sys.exit("Run --stage search first.")
-    csv_path, hist_path = RESULTS / "runs.csv", RESULTS / "histories.json"
-    done = {(r["stage"], r["config_id"], int(r["seed"])) for r in read_csv_rows(csv_path)}
-    histories = load_json(hist_path, {})
-    total = len(configs) * len(SEEDS)
-    for i, cfg in enumerate(configs):
-        cid = config_id(**cfg)
-        for j, seed in enumerate(SEEDS):
-            if (stage, cid, seed) in done:
-                continue
-            row, hist = run_experiment(X, Y, stage, cfg, seed, hp, device)
-            histories[f"{cid}_s{seed}"] = hist
-            save_json(histories, hist_path)
-            append_csv_row(row, csv_path, RUN_FIELDS)
-            print(f"[{i * len(SEEDS) + j + 1}/{total}] {cid} s={seed} "
-                  f"acc={row['test_acc']:.4f} bal={row['test_bal_acc']:.4f} "
-                  f"ep={row['best_epoch']}/{row['epochs_run']} ({row['steps_run']} st) "
-                  f"{row['train_time_sec']:.1f}s", flush=True)
 
 
 EXT_VARIANTS = [
@@ -415,27 +435,135 @@ EXT_VARIANTS = [
 ]
 
 
+def partition_key(split, seed):
+    return f"{split.replace('/', '-')}_s{seed}"
+
+
+def prepare_partitions(X, Y, device, results):
+    """Freeze the data and code identity before the first fit. Never mix protocols."""
+    groups = image_groups(X, Y)
+    partitions = {partition_key(s, seed): [i.tolist() for i in split_indices(X, Y, r, seed, groups)]
+                  for s, r in SPLITS.items() for seed in SEEDS}
+    manifest = {
+        "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "data_sha256": hashlib.sha256(X.tobytes() + Y.tobytes()).hexdigest(),
+        "device": str(device), "torch": str(torch.__version__), "budget": BUDGET,
+        "distinct_images": len(groups), "duplicate_sizes": sorted(len(g) for g in groups if len(g) > 1),
+        "partition_order": ["train", "validation", "test"], "partitions": partitions,
+    }
+    path = results / "partitions.json"
+    if path.exists():
+        if load_json(path) != manifest:
+            raise ValueError("Incompatible experiment. Use --results with a new directory.")
+    elif results.exists() and any(results.iterdir()):
+        raise ValueError("Unrecognised results directory. Choose an empty --results directory.")
+    else:
+        save_json(manifest, path)
+    return partitions
+
+
+def select_settings(split, run):
+    """Three stages on one partition. Carry forward the zero-decay winner for free."""
+    def trial(stage, activation, lr, bs, wd):
+        cfg = dict(nb=3, activation=activation, split=split, lr=lr, batch_size=bs, weight_decay=wd)
+        cfg["config_id"] = f"{stage}_{config_id(3, activation, split)}_lr{lr:g}_bs{bs}_wd{wd:g}"
+        return run(stage, cfg, BUDGET)
+
+    def best(rows):
+        return max(rows, key=lambda r: (r["best_val_acc"], -r["best_val_loss"]))
+
+    a = best([trial("search_A", "relu", lr, bs, 0.0)
+              for lr in (1e-4, 5e-4, 1e-3, 3e-3) for bs in (32, 64, 128)])
+    b = best([a] + [trial("search_B", "relu", a["lr"], a["batch_size"], wd)
+                    for wd in (1e-4, 5e-4, 1e-3)])
+    c = best([trial("search_C", "sigmoid", lr, b["batch_size"], b["weight_decay"])
+              for lr in (5e-4, 1e-3, 3e-3, 1e-2)])
+    return BUDGET | {"batch_size": b["batch_size"], "weight_decay": b["weight_decay"],
+                     "lr_by_act": {"relu": b["lr"], "sigmoid": c["lr"]},
+                     "optimizer": "Adam", "betas": [0.9, 0.999]}
+
+
+def grid(split, stage):
+    if stage == "core":
+        return [dict(nb=nb, activation=act, split=split) for nb in (1, 3) for act in ("relu", "sigmoid")]
+    if stage == "ext" and split != "40/20/40":
+        return [v | {"split": split} for v in EXT_VARIANTS]
+    return []
+
+
+def run_partition(X, Y, split, seed, indices, device, stages, results):
+    """Resume one paired comparison from its atomic journal, even during tuning."""
+    key = partition_key(split, seed)
+    journal = results / "journals" / f"{key}.json"
+    records = load_json(journal, {})
+    parts = [(X[i], Y[i]) for i in indices[:2]]
+
+    def run(stage, cfg, hp):
+        cid = cfg["config_id"] if "config_id" in cfg else config_id(**cfg)
+        if cid in records:
+            rec = records[cid]
+            if rec["hp"] != hp or rec["row"]["partition"] != key or rec["row"]["stage"] != stage:
+                raise ValueError(f"Incompatible cached run {key} {cid}")
+            return rec["row"]
+        if stage.startswith("search_") and "search" not in stages:
+            raise ValueError(f"Run --stage search first for {key}")
+        row, hist = run_experiment(parts, stage, cfg, seed, hp, device)
+        records[cid] = {"row": row, "history": hist, "hp": hp}
+        save_json(records, journal)
+        print(f"{key} {len(records):2d} {cid} val={row['best_val_acc']:.4f} "
+              f"test={row['test_acc']} {row['train_time_sec']:.2f}s", flush=True)
+        return row
+
+    hp = select_settings(split, run)
+    if "core" in stages or "ext" in stages:
+        parts.append((X[indices[2]], Y[indices[2]]))
+        for stage in ("core", "ext"):
+            if stage in stages:
+                for cfg in grid(split, stage):
+                    run(stage, cfg, hp)
+    return hp, records
+
+
+def export_results(results, settings, rows, histories):
+    """Write the analysis inputs only after all requested partitions finish."""
+    save_json(settings, results / "best_hparams.json")
+    save_json(histories, results / "histories.json")
+    tmp = results / "runs.csv.tmp"
+    with tmp.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=RUN_FIELDS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(tmp, results / "runs.csv")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", required=True, choices=["bench", "search", "core", "ext", "all"])
     ap.add_argument("--data", type=Path, default=DEFAULT_DATA)
+    ap.add_argument("--results", type=Path, default=RESULTS)
+    ap.add_argument("--device", choices=["cpu", "cuda", "mps"])
     args = ap.parse_args()
-
-    device = get_device()
+    results = args.results
+    device = get_device(args.device)
     X, Y, names = load_silhouettes(args.data)
-    stages = ["bench", "search", "core", "ext"] if args.stage == "all" else [args.stage]
-    for st in stages:
-        if st == "bench":
-            stage_bench(X, Y, names, device)
-        elif st == "search":
-            stage_search(X, Y, device)
-        elif st == "core":
-            cfgs = [dict(nb=nb, activation=act, split=s)
-                    for s in SPLITS for nb in (1, 3) for act in ("relu", "sigmoid")]
-            run_grid(X, Y, "core", cfgs, device)
-        elif st == "ext":
-            cfgs = [v | {"split": s} for s in ("80/10/10", "10/10/80") for v in EXT_VARIANTS]
-            run_grid(X, Y, "ext", cfgs, device)
+    partitions = prepare_partitions(X, Y, device, results)
+    stages = ("bench", "search", "core", "ext") if args.stage == "all" else (args.stage,)
+    if "bench" in stages:
+        if args.stage == "bench" or not (results / "env_info.json").exists():
+            stage_bench(X, Y, names, device, results)
+        if args.stage == "bench":
+            return
+
+    settings, rows, histories = {}, [], {}
+    for split in SPLITS:
+        for seed in SEEDS:
+            key = partition_key(split, seed)
+            settings[key], records = run_partition(X, Y, split, seed, partitions[key], device, stages, results)
+            for cid, rec in records.items():
+                rows.append(rec["row"])
+                histories[f"{cid}_s{seed}"] = rec["history"]
+            print(f"Completed {key}, {len(rows)} fits so far", flush=True)
+    export_results(results, settings, rows, histories)
 
 
 if __name__ == "__main__":

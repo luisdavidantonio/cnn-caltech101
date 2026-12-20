@@ -1,0 +1,66 @@
+{
+  "n_images": 8671,
+  "image_shape": [
+    1,
+    28,
+    28
+  ],
+  "n_classes": 101,
+  "pixel_values": [
+    0.0,
+    1.0
+  ],
+  "encoding": "object=0, background=1",
+  "mean_object_fraction": 0.45608997344970703,
+  "class_count_min": 31,
+  "class_count_median": 59.0,
+  "class_count_max": 798,
+  "largest_classes": {
+    "Airplanes Side 2": 798,
+    "Motorbikes 16": 798,
+    "Faces 2": 435,
+    "Faces 3": 435,
+    "watch": 239
+  },
+  "smallest_classes": {
+    "wild cat": 34,
+    "garfield": 34,
+    "binocular": 33,
+    "metronome": 32,
+    "inline skate": 31
+  },
+  "split_sizes": {
+    "80/10/10": [
+      6935,
+      868,
+      868
+    ],
+    "40/20/40": [
+      3468,
+      1734,
+      3469
+    ],
+    "10/10/80": [
+      867,
+      867,
+      6937
+    ]
+  },
+  "min_class_count_per_split_seed0": {
+    "80/10/10": [
+      25,
+      3,
+      3
+    ],
+    "40/20/40": [
+      13,
+      6,
+      12
+    ],
+    "10/10/80": [
+      3,
+      3,
+      25
+    ]
+  }
+}

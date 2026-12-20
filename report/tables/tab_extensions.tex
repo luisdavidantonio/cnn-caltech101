@@ -1,17 +1,17 @@
-\begin{tabular}{@{}llrrrrrr@{}}\toprule
-Base & Variant & \multicolumn{3}{c}{80/10/10} & \multicolumn{3}{c}{10/10/80} \\
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrrr@{}}\toprule
+Network & Change & \multicolumn{3}{c}{80/10/10} & \multicolumn{3}{c}{10/10/80} \\
 \cmidrule(lr){3-5}\cmidrule(l){6-8}
- & & Test acc (\%) & $\Delta$ & Bal. (\%) & Test acc (\%) & $\Delta$ & Bal. (\%) \\\midrule
-NB=3 Sigmoid & baseline & 70.8 $\pm$ 1.8 & -- & 63.1 & 50.5 $\pm$ 0.8 & -- & 36.4 \\
- & +BN & 74.4 $\pm$ 0.7 & $+3.6$ & 67.1 & 58.8 $\pm$ 0.8 & $+8.3$ & 45.7 \\
+ & & Test (\%) & $\Delta$ & Bal. (\%) & Test (\%) & $\Delta$ & Bal. (\%) \\\midrule
+3 / Sigmoid & baseline & 68.7 $\pm$ 1.8 & -- & 59.9 & 49.6 $\pm$ 1.0 & -- & 35.3 \\
+ & BN & 73.5 $\pm$ 3.4 & $+4.75$ & 65.4 & 58.9 $\pm$ 1.0 & $+9.32$ & 45.6 \\
 \midrule
-NB=3 ReLU & baseline & 73.2 $\pm$ 1.4 & -- & 66.0 & 55.7 $\pm$ 0.8 & -- & 42.7 \\
- & +BN & 76.8 $\pm$ 1.7 & $+3.6$ & 70.8 & 61.6 $\pm$ 0.5 & $+5.8$ & 49.5 \\
- & +Dropout & 75.5 $\pm$ 1.0 & $+2.3$ & 69.4 & 57.5 $\pm$ 1.1 & $+1.8$ & 44.6 \\
- & +BN+Dropout & 77.4 $\pm$ 0.5 & $+4.3$ & 71.6 & 61.5 $\pm$ 0.4 & $+5.8$ & 49.6 \\
- & +BN+DO+HFlip & 76.1 $\pm$ 1.5 & $+2.9$ & 68.9 & 58.8 $\pm$ 1.0 & $+3.1$ & 45.9 \\
+3 / ReLU & baseline & 72.6 $\pm$ 1.6 & -- & 65.6 & 56.5 $\pm$ 0.3 & -- & 43.4 \\
+ & BN & 76.3 $\pm$ 2.0 & $+3.66$ & 70.2 & 61.0 $\pm$ 0.8 & $+4.55$ & 48.2 \\
+ & Dropout & 74.7 $\pm$ 2.3 & $+2.10$ & 68.2 & 57.8 $\pm$ 0.2 & $+1.33$ & 44.6 \\
+ & BN + dropout & 76.2 $\pm$ 1.2 & $+3.55$ & 69.1 & 60.3 $\pm$ 0.5 & $+3.88$ & 47.7 \\
+ & BN + dropout + flips & 74.9 $\pm$ 2.1 & $+2.26$ & 67.6 & 58.7 $\pm$ 0.6 & $+2.26$ & 45.9 \\
 \midrule
-NB=1 ReLU & baseline & 69.5 $\pm$ 1.4 & -- & 59.9 & 53.5 $\pm$ 0.3 & -- & 38.6 \\
- & +Dropout & 68.7 $\pm$ 1.2 & $-0.8$ & 59.0 & 53.4 $\pm$ 0.3 & $-0.1$ & 38.6 \\
- & +GAP & 40.4 $\pm$ 1.2 & $-29.1$ & 22.2 & 38.1 $\pm$ 1.1 & $-15.4$ & 20.5 \\
-\bottomrule\end{tabular}
+1 / ReLU & baseline & 68.8 $\pm$ 1.6 & -- & 58.7 & 53.7 $\pm$ 0.3 & -- & 38.1 \\
+ & Dropout & 68.9 $\pm$ 1.2 & $+0.07$ & 59.3 & 53.7 $\pm$ 0.4 & $+0.04$ & 38.1 \\
+ & GAP & 30.4 $\pm$ 8.1 & $-38.43$ & 11.7 & 30.3 $\pm$ 7.2 & $-23.41$ & 12.3 \\
+\bottomrule\end{tabular*}

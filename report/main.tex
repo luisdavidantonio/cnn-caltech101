@@ -1,109 +1,187 @@
-\documentclass[10pt,twocolumn]{article}
-\usepackage[a4paper,margin=0.65in,columnsep=0.25in]{geometry}
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=19mm,footskip=10mm]{geometry}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern}
-\usepackage{microtype}
-\usepackage{graphicx}
-\usepackage{booktabs}
-\usepackage{amsmath}
-\usepackage{caption}
+\usepackage{lmodern,microtype,graphicx,booktabs,amsmath,multicol,caption,enumitem}
+\usepackage{titlesec}
+\titleformat{\subsection}{\normalfont\bfseries\large}{\thesubsection}{0.6em}{}
+\titlespacing*{\subsection}{0pt}{8pt}{2pt}
 \usepackage[hidelinks]{hyperref}
-\captionsetup{font=small,labelfont=bf,skip=3pt}
-\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
-\setlength{\floatsep}{6pt plus 2pt minus 2pt}
-\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
-\setlength{\parskip}{0pt}
+\hypersetup{pdftitle={Recognising silhouettes with convolutional neural networks},
+  pdfauthor={Soham Chakraborty and Luis David Landicho Antonio}}
 \graphicspath{{figures/}}
-\newcommand{\tabdir}{tables}
-\newcommand{\pp}{\,pp}
-
-\title{\vspace{-1.6em}\Large Convolutional Neural Networks on CalTech~101 Silhouettes\vspace{-0.6em}}
-\author{Soham Chakraborty, Luis David Landicho Antonio}
-\date{\vspace{-1.2em}}
+\captionsetup{hypcap=false,font=small,labelfont=bf,skip=5pt,labelsep=period}
+\captionsetup[table]{position=above}
+\setlength{\columnsep}{7mm}
+\setlength{\multicolsep}{6pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt plus 0.6pt minus 0.4pt}
+\setlength{\emergencystretch}{1em}
+\setlist{nosep,leftmargin=1.6em,itemsep=3pt,topsep=2pt}
+\raggedcolumns
+\raggedbottom
+\newcommand{\resulttable}[3]{%
+  \par\smallskip\begin{minipage}{\linewidth}
+  \centering\small\renewcommand{\arraystretch}{1.12}
+  \captionof{table}{#2}\label{tab:#1}
+  \input{tables/tab_#3.tex}
+  \end{minipage}\par\smallskip}
+\newcommand{\plot}[3]{%
+  \par\smallskip\begin{minipage}{\linewidth}
+  \centering\includegraphics[width=\linewidth]{#2}
+  \captionof{figure}{#3}\label{fig:#1}
+  \end{minipage}\par\smallskip}
 
 \begin{document}
-\maketitle
+\begin{center}
+{\LARGE\bfseries Recognising silhouettes with\\[2pt] convolutional neural networks\par}
+\vspace{5pt}
+{\large Soham Chakraborty \qquad Luis David Landicho Antonio\par}
+\end{center}
 
-\section{Experimental Setup}
-We evaluate how convolutional depth ($\text{NB}\in\{1,3\}$), hidden-layer activation ($\text{NHL}\in\{\text{ReLU},\text{Sigmoid}\}$), and train/validation/test split ratio (80/10/10, 40/20/40, 10/10/80) govern CNN generalisation on binary shape recognition. Across this $2\times2\times3$ core grid, we also test BatchNorm, Dropout, horizontal-flip augmentation, and global average pooling (GAP) to isolate the mechanisms behind depth and optimisation trade-offs. Accuracy differences are reported in percentage points (pp).
+\section{Research question and experimental design}
+\begin{multicols}{2}
+The chair and the elephant in Figure~\ref{fig:data} both have legs. If we look at a few pixels near the bottom of either image, we may see the same vertical edge. To tell the two objects apart, it helps to see how the legs connect to the rest of the shape.
 
-\subsection{Dataset and Evaluation Protocol}
-All experiments use CalTech~101 Silhouettes (Marlin et al., \texttt{caltech101\_silhouettes\_28.mat}): 8,671 binary $28{\times}28$ object outlines (784 pixels, object $=0$, background $=1$) across 101 classes renumbered $0..100$. Class counts are strongly imbalanced, spanning 31 (\emph{inline skate}) and a median of 59 up to 798 (\emph{Airplanes Side 2}, \emph{Motorbikes 16}; majority-class baseline $=9.2\%$). Because rows store pixels in column-major MATLAB order, we reshape and transpose each image and verify upright orientation visually (Fig.~\ref{fig:data}).
+\plot{data}{fig0_dataset}{Six of the 101 classes. We see each object in black against a white background.}
 
-\begin{figure}[h]
-\centering\includegraphics[width=\columnwidth]{fig0_dataset.pdf}
-\caption{Sample inputs after column-major orientation fix (object = dark).}
-\label{fig:data}
-\end{figure}
+In a convolutional neural network (CNN), adding blocks lets each feature respond to a larger part of the image. At the same time, pooling reduces the number of positions the final classifier sees. As a result, our one-block network has about twelve times as many weights and biases as our three-block network (Table~\ref{tab:arch}).
 
-Each configuration runs across five shared seeds ($s\in\{0,\dots,4\}$), each generating a stratified train/validation/test split and seeding weight initialisation and mini-batch shuffling so within-split comparisons are paired on identical partitions. Stratification keeps all 101 classes in every subset across all 15 split/seed pairs: even on 10/10/80 (867/867/6,937), every class has $\ge$3 training images (vs.\ 6,935/868/868 on 80/10/10 and 3,468/1,734/3,469 on 40/20/40). We report overall test accuracy (mean $\pm$ std), paired seed win counts, and balanced test accuracy (macro-recall across all 101 classes) to expose rare-class errors.
+\emph{Does the network with three blocks recognise more silhouettes? Does the answer change with the activation function or the amount of training data?}
 
-\subsection{Architecture, Training, and Hyperparameters}
-The baseline network follows $[\text{Conv }3{\times}3 \to \text{NHL} \to \text{MaxPool }2{\times}2]^{\text{NB}} \to \text{Flatten} \to \text{FC}(101)$, outputting raw logits to \texttt{CrossEntropyLoss} (joint LogSoftmax and negative log-likelihood). Convolutions use \textbf{same padding} so that only $2{\times}2$ max-pooling reduces spatial resolution ($28{\to}14{\to}7{\to}3$) and silhouette contours along image borders retain full $3{\times}3$ kernel support. The shallow network ($\text{NB}{=}1$) uses 128 filters, while the deeper network ($\text{NB}{=}3$) uses 32, 64, and 128 filters. As Table~\ref{tab:arch} shows, this produces a pronounced \emph{parameter paradox}: $\text{NB}{=}1$ contains 12.1$\times$ more trainable parameters than $\text{NB}{=}3$ (2,535,269 vs.\ 209,125), with 99.95\% concentrated in a $25{,}088{\to}101$ fully connected classifier over $4{\times}4$-pixel local receptive fields, whereas $\text{NB}{=}3$ aggregates $22{\times}22$ pixels into a compact 1,152-dimensional feature vector.
+\columnbreak
+\subsection{Class imbalance and accuracy}
+We used the $28\times28$ version of \href{https://people.cs.umass.edu/~marlin/data.shtml}{Caltech 101 Silhouettes}. The file \texttt{caltech101\_silhouettes\_28.mat} contains 8,671 rows of 784 binary values. We reshaped each row into a $28\times28$ image and transposed it to account for the way MATLAB stores the pixels. We numbered the 101 classes from 0 to 100.
 
-\begin{table}[h]
-\centering\caption{Feature-map sizes and exact trainable-parameter counts.}\label{tab:arch}
-\resizebox{\columnwidth}{!}{\input{\tabdir/tab_arch.tex}}
-\end{table}
+The smallest class, \emph{inline skate}, has only 31 examples. The largest two, \emph{airplanes} and \emph{motorbikes}, have 798 each. A classifier that always predicts \emph{airplane} gets 9.2\% of all images right, even though it misses every example of the other 100 classes.
 
-With a mini-batch size of 128, a single epoch spans 55 Adam updates on 80/10/10 but only 7 updates on 10/10/80, meaning a fixed epoch cap starves slow-converging Sigmoid networks on smaller training splits. We therefore define the budget in \emph{optimiser steps}: Adam ($\beta_1{=}0.9,\beta_2{=}0.999$) runs for at most 6,000 steps, with early stopping triggered once validation loss fails to decrease by at least $10^{-4}$ for $\ge\max(10,\lceil 800/S\rceil)$ consecutive epochs (where $S$ is steps per epoch) after a 1,200-step warmup. Upon termination, we restore the checkpoint with the highest validation accuracy (breaking ties by lower validation loss) and evaluate it once on the test set. Executed in PyTorch 2.15.0 on Apple Silicon MPS, one epoch at batch size 64 took 0.18\,s for $\text{NB}{=}3$ and 0.37\,s for $\text{NB}{=}1$, compared with 1.10\,s and 0.86\,s on CPU; all 130 core and extension runs completed in 16.6\,min.
+For this reason, we report two measures. \textbf{Test accuracy} gives each image the same weight. \textbf{Balanced accuracy} first computes the fraction correctly classified within each class and then averages these 101 fractions. A class with 31 images therefore counts just as much as one with 798.
 
-Hyperparameters were tuned solely on validation accuracy using one disjoint 80/10/10 split (seed 42, leaving evaluation test sets untouched; Table~\ref{tab:hp}). Stage~A swept ReLU learning rate against batch size (no weight decay), Stage~B tuned L2 weight decay, and Stage~C swept Sigmoid learning rate at the selected batch size and weight decay. This yielded \textbf{batch size 128, weight decay $10^{-4}$, lr $=3{\times}10^{-3}$ (ReLU), and lr $=10^{-3}$ (Sigmoid)}, avoiding penalising Sigmoid with ReLU's larger step size (70.6\% vs.\ 69.2\% validation accuracy).
+For our classifier that always predicts \emph{airplane}, only one class has any correct predictions. Its balanced accuracy is $1/101$, or just under 1\%.
+\end{multicols}
 
-\begin{table}[h]
-\centering\caption{Validation-only pre-search (80/10/10, seed 42, NB=3): best val.\ accuracy (\%). Bold = selected.}\label{tab:hp}
-\small\input{\tabdir/tab_hparam.tex}
-\end{table}
+\subsection{Network depth, receptive fields and parameter counts}
+\begin{multicols}{2}
+Each block applies a $3\times3$ convolution, a hidden activation (ReLU or Sigmoid) and $2\times2$ max pooling with stride 2. We use one pixel of zero padding so that only pooling reduces the image size. The one-block model has 128 filters. The three-block model uses 32, 64 and 128 filters in that order.
 
-\section{Core Grid Results}
-\begin{table}[t]
-\centering\caption{Core grid: mean $\pm$ std over 5 paired seeds (test acc, balanced test acc, best val acc, checkpoint epoch, steps run, train time). Bold = best per split.}\label{tab:core}
-\resizebox{\columnwidth}{!}{\input{\tabdir/tab_core.tex}}
-\end{table}
+After one block, a feature at one location depends on at most $4\times4$ input pixels. After three blocks, this receptive field spans $22\times22$ pixels. We flatten the last set of maps and connect it to a fully connected (FC) layer with one score per class.
+\end{multicols}
+\resulttable{arch}{How pooling changes the size of the classifier. The last three columns count trainable parameters. We also test global average pooling (GAP), which replaces each map by its mean.}{arch}
 
-\begin{figure}[t]
-\centering\includegraphics[width=\columnwidth]{fig1_core_accuracy.pdf}
-\caption{Test accuracy (mean $\pm$ std, 5 paired seeds) for all 12 core configurations.}
-\label{fig:core}
-\end{figure}
+\subsection{Keeping identical silhouettes in the same subset}
+\begin{multicols}{2}
+When we compared the pixels, we found \textbf{8,625 distinct silhouettes} among the 8,671 images. For example, 25 of the 52 dollar bills have exactly the same pixels. Splitting rows independently could allow the network to see the very same dollar bill during training and testing.
 
-Table~\ref{tab:core} and Fig.~\ref{fig:core} present the 12-configuration core grid, where $\text{NB}{=}3$ ReLU achieves the highest test accuracy on every split: 73.2\%, 68.3\%, and 55.7\%.
+We kept all copies of each silhouette together. We first set a target count per class in each subset. We placed the repeated images as groups and filled the remaining places with individual images. This kept the split sizes exact while allowing small differences in class proportions.
+\end{multicols}
 
-Comparing architectures at fixed activation confirms that hierarchical depth consistently outweighs raw parameter count. With ReLU, three blocks outperform one across all splits despite 12.1$\times$ fewer parameters, winning 5/5 paired seeds in every regime by $+3.71\pm1.55$\pp\ (80/10/10), $+4.13\pm0.74$\pp\ (40/20/40), and $+2.25\pm0.67$\pp\ (10/10/80). The learning curves in Fig.~\ref{fig:curves}b clarify this mechanism: $\text{NB}{=}1$ memorises the training split almost immediately (96.8\% training accuracy at its selected 80/10/10 checkpoint, peaking at epoch 10 with a 26.6\pp\ train--validation gap), behaving like a 2.53M-weight template matcher over $4{\times}4$ patches, whereas $\text{NB}{=}3$ learns broader shape features that generalise better (20.9\pp\ gap). Under Sigmoid, $\text{NB}{=}3$ similarly outperforms $\text{NB}{=}1$ by $+11.77\pm1.06$\pp\ (5/5) on 80/10/10 and $+7.92\pm0.75$\pp\ (5/5) on 40/20/40 because $\text{NB}{=}1$ Sigmoid underfits at 75.7\% training accuracy on 80/10/10. On 10/10/80, the 1,200-step warmup prevents any seed from collapsing onto the majority-class plateau—every $\text{NB}{=}3$ Sigmoid run reaches 49.6--51.4\% (50.5\% mean)—yet $\text{NB}{=}1$ Sigmoid holds a slight edge ($51.1\%$ vs.\ $50.5\%$, $-0.60\pm0.74$\pp, 1/5 wins) as the deep unnormalised sigmoid stack requires 154 epochs on average to converge with only 867 training images.
+\newpage
+\section{Training and evaluation protocol}
+\begin{multicols}{2}
+\subsection{Data splits and paired runs}
+Our training, validation and test splits were 80/10/10, 40/20/40 and 10/10/80. This gave us 6,935, 3,468 and 867 training images, respectively. Every subset contained all 101 classes. In the smallest training set, some classes had just three examples.
 
-Across activations, ReLU outperforms Sigmoid in all six depth-and-split pairs and across all \textbf{30/30} paired seed comparisons, gaining $+10.48\pm1.14$, $+7.94\pm0.90$, and $+2.41\pm0.65$\pp\ for $\text{NB}{=}1$, and $+2.42\pm2.00$, $+4.15\pm0.96$, and $+5.26\pm0.41$\pp\ for $\text{NB}{=}3$. Even with its own validation-selected learning rate, Sigmoid converges much more slowly—peaking at epochs 43--154 compared with 10--82 for ReLU—and exhibits an initial majority-class plateau on $\text{NB}{=}3$ (Fig.~\ref{fig:curves}a) caused by attenuated gradients ($\sigma'\le0.25$ per block) and strictly positive activations.
+We repeated each split with five seeds (0 to 4), using the same images for all networks within a repetition. A separate seed for tuning would still allow some of its validation images to appear in our test sets. We therefore set aside each repetition's test images \emph{before} tuning on its training and validation subsets.
 
-Reducing the training share from 80\% to 10\% degrades accuracy across every model—dropping $\text{NB}{=}3$ ReLU from 73.2\% to 55.7\% and widening its train--validation gap from 20.9\pp\ to 42.0\pp\ as every configuration exceeds 93\% training accuracy. Balanced accuracy trails overall accuracy by 7--15\pp\ throughout the core grid (66.0\% vs.\ 73.2\% for $\text{NB}{=}3$ ReLU on 80/10/10, and 42.7\% vs.\ 55.7\% on 10/10/80) because minority classes have as few as three training instances at 10\%. Notably, $\text{NB}{=}3$ ReLU's advantage over $\text{NB}{=}1$ ReLU is even wider in balanced accuracy ($+6.06$\pp\ on 80/10/10 and $+4.16$\pp\ on 10/10/80), indicating that hierarchical representations particularly benefit scarce classes.
+\subsection{Loss and hyperparameter tuning}
+Each image belongs to one class. We used PyTorch's \texttt{CrossEntropyLoss}, which applies log-softmax to the 101 output scores and penalises low probability for the correct class. Taking the largest score gives the same prediction as taking the largest softmax probability.
 
-\begin{figure*}[t]
-\centering\includegraphics[width=\textwidth]{fig2_learning_curves.pdf}
-\caption{Mean $\pm$ std learning curves on 80/10/10 (shown while $\ge$3 of 5 seeds remain active; loss on log scale). (a) ReLU converges quickly and then overfits; Sigmoid lingers on an initial plateau before converging slower. (b) NB=1 fits the training set fastest but generalises worse than NB=3.}
-\label{fig:curves}
-\end{figure*}
+\columnbreak
 
-\section{Architectural and Regularisation Extensions}
-To test whether normalisation, regularisation, data augmentation, or head design resolves these bottlenecks, we evaluated seven targeted extensions on the data-rich (80/10/10) and data-scarce (10/10/80) splits across the same five paired seeds (Table~\ref{tab:ext}, Fig.~\ref{fig:ext}). BatchNorm2d is inserted before each non-linearity (omitting convolutional bias), Dropout ($p{=}0.5$) precedes the FC layer, horizontal flipping applies with probability 0.5 per training sample, and GAP replaces Flatten on $\text{NB}{=}1$.
+We chose Adam for its adaptive updates. Keeping its decay factors at 0.9 and 0.999 let us vary the learning rate while the averaging of gradients stayed the same. We ran three stages on the three-block model for each split and seed.
 
-\begin{table}[h]
-\centering\caption{Extensions: test accuracy (\%, mean $\pm$ std), $\Delta$ vs.\ same-split baseline, and balanced accuracy (\%).}\label{tab:ext}
-\resizebox{\columnwidth}{!}{\input{\tabdir/tab_extensions.tex}}
-\end{table}
+\begin{enumerate}
+\item With ReLU we tried four learning rates ($0.0001$, $0.0005$, $0.001$, $0.003$) and three batch sizes (32, 64, 128).
+\item We took the best pair and compared zero weight decay with $0.0001$, $0.0005$ and $0.001$.
+\item Keeping the batch size and decay, we tried four rates for Sigmoid ($0.0005$, $0.001$, $0.003$, $0.01$). This gave Sigmoid its own step size.
+\end{enumerate}
 
-\begin{figure*}[t]
-\centering\includegraphics[width=\textwidth]{fig3_extensions.pdf}
-\caption{Effect of BatchNorm, Dropout ($p{=}0.5$), horizontal-flip augmentation, and GAP on test accuracy (mean $\pm$ std, 5 seeds).}
-\label{fig:ext}
-\end{figure*}
+We chose the highest validation accuracy, breaking ties by lower validation loss. By reusing the zero-decay run, we needed $12+3+4=19$ fits per repetition, or 285 in total. We used the same settings for both depths and all extensions. In Table~\ref{tab:hp}, 13 of the 15 searches selected zero weight decay.
+\end{multicols}
+\resulttable{hp}{Settings chosen independently for each split. Within each cell, the five entries correspond to seeds 0 through 4 in order. The multipliers in the headings apply to every entry.}{hparam}
 
-BatchNorm proves to be the single most effective addition. On $\text{NB}{=}3$ Sigmoid, it raises accuracy by $+3.6$\pp\ on 80/10/10 (74.4\%, surpassing the plain ReLU baseline) and by $+8.3$\pp\ on 10/10/80 (58.8\%, with a $+9.3$\pp\ gain in balanced accuracy), because centring pre-activations keeps the sigmoid operating within its non-saturated gradient regime. BatchNorm likewise improves $\text{NB}{=}3$ ReLU by $+3.6$\pp\ on 80/10/10 (76.8\%) and $+5.8$\pp\ on 10/10/80 (61.6\%, 49.5\% balanced).
+\subsection{Training budget and early stopping}
+\begin{multicols}{2}
+With batches of 128, one epoch gives Adam 55 updates on 80/10/10 and only seven on 10/10/80. Equal epoch limits would give the network with fewer images far fewer chances to adjust its weights.
 
-Regularisation via Dropout helps $\text{NB}{=}3$ ReLU ($+2.3$\pp\ and $+1.8$\pp), and \textbf{BatchNorm + Dropout} reaches our highest 80/10/10 accuracy at \textbf{77.4 $\pm$ 0.5\%} (71.6\% balanced) while matching BatchNorm alone on 10/10/80 (61.5\% vs.\ 61.6\%). By contrast, Dropout fails to help $\text{NB}{=}1$ ($-0.8$\pp\ and $-0.1$\pp), because masking 25,088 local edge features cannot supply missing spatial hierarchy. Adding random horizontal flips to BatchNorm + Dropout also lowers accuracy ($-1.4$\pp\ and $-2.7$\pp), because many CalTech~101 silhouettes have canonical orientation (faces, vehicles, instruments).
+We allowed at least 1,200 updates to give slow starts time to improve. With $S$ updates per epoch, we limited each fit to $\lceil6000/S\rceil$ epochs.
 
-Finally, replacing $\text{NB}{=}1$'s 2.53M-weight FC head with GAP tests the parameter paradox directly: shrinking parameters 177-fold to 14,309 (Table~\ref{tab:arch}) collapses accuracy to 40.4\% ($-29.1$\pp) on 80/10/10 and 38.1\% ($-15.4$\pp) on 10/10/80, confirming that averaging 128 $4{\times}4$ maps erases spatial geometry and that $\text{NB}{=}1$ relies on memorising absolute pixel positions.
+\columnbreak
+We tracked validation loss from epoch one. Once past the minimum we stopped if it had failed to fall by more than $10^{-4}$ for $\max(10,\lceil800/S\rceil)$ epochs. We tested the best validation checkpoint once, using the same tie rule. The 415 fits took 32.5 minutes of training and validation on the Apple GPU.
+\end{multicols}
+\resulttable{core}{Baseline accuracy (mean $\pm$ standard deviation over five runs). Bold marks the highest mean test accuracy per split. The last columns average the selected epoch, total updates and seconds per run on Apple MPS.}{core}
 
-\section{Discussion and Conclusions}
-Taken together, these experiments show that convolutional depth outweighs raw classifier capacity: three blocks ($\text{NB}{=}3$, 209k parameters) beat one ($\text{NB}{=}1$, 2.54M parameters) on every ReLU split ($+2.3$ to $+4.1$\pp, 15/15 seeds), while replacing $\text{NB}{=}1$'s spatial FC head with GAP loses 29.1\pp. ReLU beats Sigmoid across all 30/30 paired seeds ($+2.4$ to $+10.5$\pp) and converges 2--4$\times$ faster in optimiser steps, even with per-activation learning rates and a step-based warmup. Data scarcity worsens overfitting and hits rare silhouettes hardest, dropping $\text{NB}{=}3$ ReLU from 73.2\% to 55.7\% overall and 66.0\% to 42.7\% balanced accuracy. BatchNorm removes Sigmoid's optimisation bottleneck ($+3.6$ to $+8.3$\pp), and BatchNorm + Dropout gives the best 80/10/10 model (77.4 $\pm$ 0.5\%), whereas horizontal flips hurt canonically oriented shapes.
+\newpage
+% Keep the results headings in the PDF outline without displacing the figures.
+\titleformat{\subsection}[runin]{\normalfont\bfseries}{\thesubsection}{0.55em}{}[.]
+\titlespacing*{\subsection}{0pt}{3pt}{0.5em}
+\section{Effects of depth, activation and training set size}
+\begin{multicols}{2}
+\subsection{Effect of depth with ReLU}
+On 80/10/10 the one-block ReLU model correctly classified 96.8\% of its training images during the selected epoch, compared with 95.5\% for three blocks. On the test images the order reversed. Three blocks reached 72.6\% and one reached 68.8\% (Table~\ref{tab:core}).
 
-Methodological validity rests on paired stratified splits (controlling the 26$\times$ class imbalance), disjoint validation-only tuning, step-based warmups/patience preventing step starvation on 10\% splits, and per-activation learning rates. Limitations are single-seed pre-search, non-deterministic MPS kernels, and moderate power at $n{=}5$. All code and outputs reproduce from three root files: \texttt{run.py} (data, \texttt{SilhouetteCNN}, training, stages \texttt{bench}, \texttt{search}, \texttt{core}, \texttt{ext}), \texttt{analyze.py} (tables/figures), and \texttt{test\_run.py} (\texttt{pytest -q}).
+With ReLU, three blocks won \textbf{all 15 comparisons}, gaining 3.76, 3.33 and 2.76 percentage points as the training share fell from 80\% to 40\% to 10\%.
+
+\columnbreak
+\subsection{Effect of depth with Sigmoid}
+With 80\% or 40\% for training, adding two blocks helped Sigmoid even more than ReLU. With only 867 training images the order changed. One block won four times out of five, averaging 50.9\% against 49.6\%.
+
+Figure~\ref{fig:core} shows a more consistent result for the choice of activation. Switching from Sigmoid to ReLU improved test accuracy in \textbf{all 30 paired comparisons} across both depths and all three splits.
+\end{multicols}
+
+\plot{core}{fig1_core_accuracy}{Each circle compares two networks on the same images. Diamonds show the mean over five seeds. The percentages give the training share. Positive values favour three blocks (left) or ReLU (right).}
+
+\begin{multicols}{2}
+\subsection{Overall and balanced accuracy}
+For three-block ReLU, reducing the training share from 80\% to 10\% lowered accuracy from 72.6\% to 56.5\%. The drop was larger when we gave each class equal weight, from 65.6\% to 43.4\%.
+
+\columnbreak
+\subsection{Epoch of peak validation accuracy}
+In Figure~\ref{fig:curves}a, three-block Sigmoid starts near the 9.2\% majority-class score. It then improves, reaching its best validation accuracy at epoch 44 on average. ReLU reached its best at epoch 16.
+\end{multicols}
+
+\plot{curves}{fig2_learning_curves}{Learning curves for 80/10/10. Lines and shading show the mean and one standard deviation while at least three runs remain active. Loss uses a logarithmic scale.}
+
+\begin{multicols}{2}
+\subsection{Signs of overfitting}
+In Figure~\ref{fig:curves}b, training loss falls as validation loss rises. A network can become more confident in a wrong answer. This raises loss even if accuracy stays flat.
+
+\columnbreak
+\subsection{Comparisons across splits}
+Three-block ReLU with 40\% training data almost matched one block with 80\% (68.6\% and 68.8\%). The test sets differed, so this is only an approximate comparison.
+\end{multicols}
+
+\newpage
+\section{Model extensions and regularisation}
+We tested seven changes on the largest and smallest training sets, giving us $7\times2\times5=70$ additional runs. Table~\ref{tab:ext} compares each model with its baseline. Figure~\ref{fig:ext} shows what each extra change contributed.
+
+\resulttable{ext}{Test accuracy (mean $\pm$ standard deviation), difference from the corresponding baseline ($\Delta$, in percentage points) and balanced accuracy. We calculated the differences before rounding.}{extensions}
+\begin{multicols}{2}
+\subsection{Batch normalisation}
+We added batch normalisation (BN) before each activation. Both three-block networks improved on every seed. The largest gain came with Sigmoid and 10\% training data, where accuracy rose from 49.6\% to 58.9\%.
+
+\subsection{Dropout with and without BN}
+We masked each input to the classifier with probability 0.5 during training. Dropout alone helped three-block ReLU on both splits. After BN, however, it helped on only two of five seeds on 80/10/10 and none on 10/10/80.
+\end{multicols}
+
+\plot{ext}{fig3_extensions}{Each row shows the effect of adding one training change. Labels give the depth and activation (R for ReLU, S for Sigmoid). The last row adds flips to BN and dropout. Circles show paired runs and diamonds their mean.}
+
+\begin{multicols}{2}
+\subsection{Horizontal flips}
+We flipped each training image horizontally with probability 0.5. Compared with BN and dropout alone, this cost 1.3 and 1.6 percentage points on the two splits. We did not measure which classes were most affected.
+
+\subsection{Global average pooling}
+GAP replaces each $14\times14$ map by a single number. On 80/10/10 the shallow model fell from 68.8\% to 30.4\%. This suggests that where a feature occurs matters, although GAP also reduces the classifier to 13,029 parameters.
+
+\subsection{Limitations}
+We tuned the three-block network and shared its settings with the shallow one. This may favour three blocks. The five repetitions also reuse images across seeds.
+
+\columnbreak
+\section{Conclusions}
+\begin{enumerate}
+\item \textbf{With ReLU, three blocks recognised more silhouettes.} Each feature can cover a larger area, even though the classifier has fewer weights. With Sigmoid, the advantage disappeared on the smallest training set.
+\item \textbf{ReLU gave the more consistent result.} It beat Sigmoid at both depths on every split, even when each activation had its own learning rate.
+\item \textbf{We would use three blocks with ReLU and BN.} This gave the highest mean accuracy on both extension splits, 76.3\% and 61.0\%. On 80/10/10, the difference between BN and BN with dropout amounted to just one test image per run on average.
+\end{enumerate}
+\end{multicols}
 
 \end{document}

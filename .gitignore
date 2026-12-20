@@ -11,3 +11,9 @@ report/*.synctex.gz
 report/*.fls
 report/*.fdb_latexmk
 data/*.txt.gz
+
+# Local resume copies. The consolidated results are versioned.
+results/grouped/journals/
+
+# Keep the earlier full project archive local. The final ZIP is in submission/.
+/cnn_caltech101_submission.zip

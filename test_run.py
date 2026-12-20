@@ -61,3 +61,133 @@ def test_save_json_atomic(tmp_path):
     save_json({"a": 1}, p)
     assert load_json(p) == {"a": 1}
     assert not p.with_suffix(".json.tmp").exists()
+
+
+def test_grouped_stratification_preserves_sizes_and_prevents_leaks():
+    from run import image_groups, split_indices
+    X, Y, _ = load_silhouettes()
+    groups = image_groups(X, Y)
+    assert len(groups) == 8625
+    assert sorted(len(g) for g in groups if len(g) > 1) == [2, 2, 2, 2, 2, 3, 16, 25]
+    for ratios, sizes in zip(SPLITS.values(), [(6935, 868, 868), (3468, 1734, 3469), (867, 867, 6937)]):
+        test_sets = set()
+        for seed in range(5):
+            indices = split_indices(X, Y, ratios, seed, groups)
+            assert tuple(map(len, indices)) == sizes
+            assert np.array_equal(np.sort(np.concatenate(indices)), np.arange(len(Y)))
+            # Independent check on pixel bytes, without relying on the grouping helper.
+            keys = [{X[i].tobytes() for i in part} for part in indices]
+            assert not (keys[0] & keys[1] or keys[1] & keys[2] or keys[0] & keys[2])
+            test_sets.add(frozenset(indices[2]))
+        assert len(test_sets) == 5
+        repeat = split_indices(X, Y, ratios, seed, groups)
+        assert all(np.array_equal(a, b) for a, b in zip(indices, repeat))
+
+
+def test_bad_partition_and_conflicting_labels():
+    from run import image_groups, validate_partition
+    with pytest.raises(ValueError, match="conflicting"):
+        image_groups(np.ones((2, 1)), np.array([0, 1]))
+    with pytest.raises(ValueError, match="Duplicate"):
+        validate_partition([[0, 1], [2, 3], [4, 5]], np.array([0, 1] * 3), [[0, 2]])
+    with pytest.raises(ValueError, match="Overlapping"):
+        validate_partition([[0, 1], [2, 3], [2, 5]], np.array([0, 1] * 3), [])
+
+
+def test_validation_ties_use_loss_and_restore_weights(monkeypatch):
+    import run
+    model = torch.nn.Linear(1, 2)
+    sample = (np.ones((2, 1), dtype=np.float32), np.array([0, 1], dtype=np.int64))
+    scores = iter([(1.2, 0.8), (1.1, 0.8), (0.9, 0.7)])
+
+    def step(*args, **kwargs):
+        with torch.no_grad():
+            model.bias.add_(1)
+        return 0.5, 0.8, 1
+
+    initial = model.bias.detach().clone()
+    monkeypatch.setattr(run, "train_one_epoch", step)
+    monkeypatch.setattr(run, "evaluate", lambda *args: (*next(scores), 0.0))
+    model, _, info = fit(model, sample, sample, lr=0.01, weight_decay=0, batch_size=2,
+                         seed=0, min_steps=1, max_steps=3)
+    assert info["best_epoch"] == 2
+    assert torch.allclose(model.bias, initial + 2)
+
+
+def test_benchmark_divides_by_observed_epoch_count(monkeypatch):
+    import run
+    from types import SimpleNamespace
+    times = iter([100.0, 112.0])
+    monkeypatch.setattr(run, "time", SimpleNamespace(perf_counter=lambda: next(times)))
+
+    def shorter_fit(*args, **kwargs):
+        assert kwargs["max_steps"] == kwargs["min_steps"] == 1090
+        return None, None, {"epochs_run": 6}
+
+    monkeypatch.setattr(run, "fit", shorter_fit)
+    assert run.benchmark_epoch(None, (None, range(6935)), None, torch.device("cpu")) == (2.0, 6)
+
+
+def test_isolated_search_and_resume(monkeypatch, tmp_path):
+    import run
+    from collections import Counter
+    stages = ("search", "core", "ext")
+    calls = Counter()
+    # The first element of each subset identifies which rows reached this fit.
+    X = Y = np.arange(9)
+    indices = [[0, 1, 2], [3, 4, 5], [6, 7, 8]]
+
+    def mock_fit(parts, stage, cfg, seed, hp, device):
+        calls[stage] += 1
+        assert [p[0].tolist() for p in parts] == (indices[:2] if stage.startswith("search") else indices)
+        row = dict(stage=stage, partition=run.partition_key(cfg["split"], seed),
+                   best_val_acc=0.7, best_val_loss=cfg.get("lr", 0), test_acc=None, train_time_sec=0)
+        return row | cfg, {}
+
+    monkeypatch.setattr(run, "run_experiment", mock_fit)
+    for split in SPLITS:
+        for seed in range(5):
+            args = (X, Y, split, seed, indices, "cpu", stages, tmp_path)
+            hp, records = run.run_partition(*args)
+            assert hp["lr_by_act"] == {"relu": 0.0001, "sigmoid": 0.0005}
+            assert run.run_partition(*args) == (hp, records)
+    assert calls == {"search_A": 180, "search_B": 45, "search_C": 60, "core": 60, "ext": 70}
+    monkeypatch.setitem(run.BUDGET, "min_steps", 900)
+    with pytest.raises(ValueError, match="Incompatible cached"):
+        run.run_partition(*args)
+
+
+def test_manifest_blocks_reuse_across_protocols(tmp_path, monkeypatch):
+    import run
+    X, Y, _ = load_silhouettes()
+    monkeypatch.setattr(run, "SEEDS", [0])
+    run.prepare_partitions(X, Y, "cpu", tmp_path)
+    with pytest.raises(ValueError, match="Incompatible experiment"):
+        run.prepare_partitions(X, Y, "mps", tmp_path)
+
+
+def test_saved_history_rejects_bad_checkpoint_and_step_count():
+    from types import SimpleNamespace
+    from verify_results import verify_history
+    row = SimpleNamespace(config_id="example", seed=1, batch_size=1, epochs_run=11,
+                          steps_run=4400, best_epoch=1, best_val_loss=0.5, best_val_acc=0.8)
+    hist = dict(train_acc=[0.8]*11, val_acc=[0.8]*11, train_loss=[0.4]*11, val_loss=[0.5]*11)
+    verify_history(row, hist, 400)
+    row.best_epoch = 2
+    with pytest.raises(ValueError, match="Wrong checkpoint"):
+        verify_history(row, hist, 400)
+    row.best_epoch, row.steps_run = 1, 4200
+    with pytest.raises(ValueError, match="Wrong stopping point"):
+        verify_history(row, hist, 400)
+
+
+def test_activation_and_class_scores():
+    images = torch.randn(4, 1, 28, 28)
+    labels = torch.tensor([0, 7, 42, 100])
+    for nb in (1, 3):
+        for act in ("relu", "sigmoid"):
+            model = SilhouetteCNN(nb, act)
+            logits = model(images)
+            expected = torch.nn.NLLLoss()(torch.log_softmax(logits, dim=1), labels)
+            assert torch.allclose(torch.nn.CrossEntropyLoss()(logits, labels), expected)
+            assert torch.equal(logits.argmax(dim=1), torch.softmax(logits, dim=1).argmax(dim=1))
