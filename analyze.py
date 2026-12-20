@@ -1,5 +1,4 @@
 """Build figures and tables only from a complete, verified evaluation."""
-import argparse
 from pathlib import Path
 
 import matplotlib
@@ -10,7 +9,7 @@ from matplotlib.lines import Line2D
 import numpy as np
 import pandas as pd
 
-from run import DEFAULT_DATA, RESULTS, SEEDS, SPLITS, SilhouetteCNN, count_params, load_silhouettes, partition_key
+from run import SEEDS, SPLITS, SilhouetteCNN, arguments, count_params, load_silhouettes, partition_key
 from verify_results import verify
 
 REPORT = Path(__file__).resolve().parent / "report"
@@ -77,16 +76,16 @@ def tab_arch():
     rows = []
     for nb, gap, name in specs:
         m = SilhouetteCNN(nb, "relu", use_gap=gap)
-        convs = [l for l in m.features if l.__class__.__name__ == "Conv2d"]
+        convs = [l for l in m if l.__class__.__name__ == "Conv2d"]
         cp = sum(p.numel() for c in convs for p in c.parameters())
-        fp = sum(p.numel() for p in m.classifier.parameters())
+        fp = count_params(m[-1])
         shapes, size = [], 28
         for c in convs:
             size //= 2
             shapes.append(f"{c.out_channels}$\\times${size}$\\times${size}")
         if gap:
             shapes.append("GAP(128)")
-        rows.append((name, " $\\to$ ".join(shapes), m.flat_dim, cp, fp, count_params(m)))
+        rows.append((name, " $\\to$ ".join(shapes), m[-1].in_features, cp, fp, count_params(m)))
     body = ("\\begin{tabular*}{\\linewidth}{@{\\extracolsep{\\fill}}llrrrr@{}}\\toprule\n"
             "Blocks & Output after each pool & FC inputs & Conv. & FC & Total \\\\\\midrule\n")
     for name, sh, flat, cp, fp, tot in rows:
@@ -275,49 +274,8 @@ def fig_extensions(core, ext):
     save_fig(fig, "fig3_extensions")
 
 
-def print_summary(df, core, ext, hists):
-    print("\n=== CORE SUMMARY ===")
-    print(summarize(core, ["split", "nb", "activation"]).to_string(index=False))
-
-    print("\n=== PAIRED DIFFERENCES (mean +- std pp, wins/5) ===")
-    piv = core.pivot_table(index=["split", "seed"], columns=["nb", "activation"], values="test_acc")
-    for split in SPLITS:
-        p = piv.loc[split]
-        for label, a, b in [
-            ("NB3-NB1 (relu)", (3, "relu"), (1, "relu")),
-            ("NB3-NB1 (sigmoid)", (3, "sigmoid"), (1, "sigmoid")),
-            ("ReLU-Sigmoid (NB=1)", (1, "relu"), (1, "sigmoid")),
-            ("ReLU-Sigmoid (NB=3)", (3, "relu"), (3, "sigmoid")),
-        ]:
-            d = (p[a] - p[b]) * 100
-            print(f"{split:8s} | {label:22s}: {d.mean():+6.2f} +- {d.std():.2f} pp ({int((d > 0).sum())}/5)")
-
-    print("\n=== TRAIN-VAL GAPS AT BEST CHECKPOINT (core) ===")
-    for cid, grp in core.groupby("config_id"):
-        gaps = [(hists[f"{cid}_s{s}"]["train_acc"][ep - 1] - hists[f"{cid}_s{s}"]["val_acc"][ep - 1]) * 100
-                for s, ep in zip(grp.seed, grp.best_epoch)]
-        tr_acc = [hists[f"{cid}_s{s}"]["train_acc"][ep - 1] * 100 for s, ep in zip(grp.seed, grp.best_epoch)]
-        print(f"{cid:22s}: train_acc={np.mean(tr_acc):.1f}%, gap={np.mean(gaps):.1f} pp")
-
-    print("\n=== EXTENSIONS ===")
-    get = ext_lookup(core, ext)
-    for split in EXT_SPLITS:
-        for base_name, base_key, variants in EXT_ROWS:
-            b = get(split, base_key)
-            for vname, vkey in [("baseline", base_key)] + variants:
-                r = get(split, vkey)
-                print(f"{split} | {base_name:12s} | {vname:14s}: acc={r.test_m*100:.2f}+-{r.test_s*100:.2f} "
-                      f"(delta={(r.test_m-b.test_m)*100:+.2f} pp), bal={r.bal_m*100:.2f}+-{r.bal_s*100:.2f}")
-
-    main_time = df[df.stage.isin(["core", "ext"])].train_time_sec.sum()
-    print(f"\nTotal core+ext training time: {main_time:.1f}s ({main_time / 60:.2f} min)")
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--results", type=Path, default=RESULTS)
-    parser.add_argument("--data", type=Path, default=DEFAULT_DATA)
-    args = parser.parse_args()
+    args = arguments(__doc__)
     df, best, hists = verify(args.results, args.data)
     FIGURES.mkdir(parents=True, exist_ok=True)
     TABLES.mkdir(parents=True, exist_ok=True)
@@ -334,7 +292,9 @@ def main():
     fig_core(core)
     fig_curves(hists)
     fig_extensions(core, ext)
-    print_summary(df, core, ext, hists)
+    scores = summarize(core, ["split", "nb", "activation"])
+    print(scores.to_string(index=False, float_format="{:.4f}".format))
+    print(f"Generated four figures and four tables in {REPORT}")
 
 
 if __name__ == "__main__":

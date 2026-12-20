@@ -1,10 +1,15 @@
 """Unit tests for dataset splitting, model construction, batching, and step-budget training."""
+from collections import Counter
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import torch
 
-from run import (SPLITS, SilhouetteCNN, count_params, evaluate, fit, iter_batches,
-                 load_silhouettes, make_splits, save_json, load_json)
+import run
+from run import (SPLITS, SilhouetteCNN, count_params, evaluate, fit, image_groups, iter_batches,
+                 load_silhouettes, save_json, load_json, split_indices, validate_partition)
+from verify_results import verify_history
 
 
 def test_param_counts_and_shapes():
@@ -21,16 +26,12 @@ def test_param_counts_and_shapes():
         SilhouetteCNN(2, "relu")
 
 
-def test_dataset_and_splits():
+def test_embedded_dataset():
     X, Y, names = load_silhouettes()
-    assert X.shape == (8671, 1, 28, 28) and set(np.unique(X)) <= {0.0, 1.0}
-    assert len(names) == 101
-    for ratios in SPLITS.values():
-        for seed in range(5):
-            tr, va, te = make_splits(X, Y, ratios, seed=seed)
-            assert len(tr[1]) + len(va[1]) + len(te[1]) == len(Y)
-            for _, y in (tr, va, te):
-                assert len(np.unique(y)) == 101
+    embedded_x, embedded_y, classes = run.decode(run.notebook_data())
+    assert X.shape == (8671, 1, 28, 28) and len(names) == 101
+    assert np.array_equal(X, embedded_x) and np.array_equal(Y, embedded_y) and names == classes
+    assert np.array_equal(np.unique(Y), np.arange(101))
 
 
 def test_iter_batches():
@@ -64,7 +65,6 @@ def test_save_json_atomic(tmp_path):
 
 
 def test_grouped_stratification_preserves_sizes_and_prevents_leaks():
-    from run import image_groups, split_indices
     X, Y, _ = load_silhouettes()
     groups = image_groups(X, Y)
     assert len(groups) == 8625
@@ -74,6 +74,7 @@ def test_grouped_stratification_preserves_sizes_and_prevents_leaks():
         for seed in range(5):
             indices = split_indices(X, Y, ratios, seed, groups)
             assert tuple(map(len, indices)) == sizes
+            assert all(len(np.unique(Y[part])) == 101 for part in indices)
             assert np.array_equal(np.sort(np.concatenate(indices)), np.arange(len(Y)))
             # Independent check on pixel bytes, without relying on the grouping helper.
             keys = [{X[i].tobytes() for i in part} for part in indices]
@@ -85,7 +86,6 @@ def test_grouped_stratification_preserves_sizes_and_prevents_leaks():
 
 
 def test_bad_partition_and_conflicting_labels():
-    from run import image_groups, validate_partition
     with pytest.raises(ValueError, match="conflicting"):
         image_groups(np.ones((2, 1)), np.array([0, 1]))
     with pytest.raises(ValueError, match="Duplicate"):
@@ -95,7 +95,6 @@ def test_bad_partition_and_conflicting_labels():
 
 
 def test_validation_ties_use_loss_and_restore_weights(monkeypatch):
-    import run
     model = torch.nn.Linear(1, 2)
     sample = (np.ones((2, 1), dtype=np.float32), np.array([0, 1], dtype=np.int64))
     scores = iter([(1.2, 0.8), (1.1, 0.8), (0.9, 0.7)])
@@ -115,8 +114,6 @@ def test_validation_ties_use_loss_and_restore_weights(monkeypatch):
 
 
 def test_benchmark_divides_by_observed_epoch_count(monkeypatch):
-    import run
-    from types import SimpleNamespace
     times = iter([100.0, 112.0])
     monkeypatch.setattr(run, "time", SimpleNamespace(perf_counter=lambda: next(times)))
 
@@ -129,8 +126,6 @@ def test_benchmark_divides_by_observed_epoch_count(monkeypatch):
 
 
 def test_isolated_search_and_resume(monkeypatch, tmp_path):
-    import run
-    from collections import Counter
     stages = ("search", "core", "ext")
     calls = Counter()
     # The first element of each subset identifies which rows reached this fit.
@@ -158,7 +153,6 @@ def test_isolated_search_and_resume(monkeypatch, tmp_path):
 
 
 def test_manifest_blocks_reuse_across_protocols(tmp_path, monkeypatch):
-    import run
     X, Y, _ = load_silhouettes()
     monkeypatch.setattr(run, "SEEDS", [0])
     run.prepare_partitions(X, Y, "cpu", tmp_path)
@@ -167,8 +161,6 @@ def test_manifest_blocks_reuse_across_protocols(tmp_path, monkeypatch):
 
 
 def test_saved_history_rejects_bad_checkpoint_and_step_count():
-    from types import SimpleNamespace
-    from verify_results import verify_history
     row = SimpleNamespace(config_id="example", seed=1, batch_size=1, epochs_run=11,
                           steps_run=4400, best_epoch=1, best_val_loss=0.5, best_val_acc=0.8)
     hist = dict(train_acc=[0.8]*11, val_acc=[0.8]*11, train_loss=[0.4]*11, val_loss=[0.5]*11)
@@ -191,3 +183,33 @@ def test_activation_and_class_scores():
             expected = torch.nn.NLLLoss()(torch.log_softmax(logits, dim=1), labels)
             assert torch.allclose(torch.nn.CrossEntropyLoss()(logits, labels), expected)
             assert torch.equal(logits.argmax(dim=1), torch.softmax(logits, dim=1).argmax(dim=1))
+
+
+def test_near_duplicate_chains_and_exact_copies():
+    samples = np.array([[0, 0, 0], [1, 1, 0], [1, 0, 0], [1, 1, 0], [0, 1, 1]])
+    components = run.one_pixel_groups(samples)
+    assert len(components) == 1 and set(components[0]) == {0, 1, 2, 3}
+    assert not run.one_pixel_groups(samples[[0, 1, 4]])
+
+
+def test_one_pixel_pair_and_every_allowed_flip(monkeypatch):
+    X, Y, names = load_silhouettes()
+    near = run.one_pixel_groups(X)
+    assert near == ((7772, 7806),)
+    a, b = near[0]
+    assert names[Y[a]] == names[Y[b]] == "stop sign"
+    assert np.count_nonzero(X[a] != X[b]) == 1
+
+    # Force every eligible reflection and check it against every original image.
+    monkeypatch.setattr(torch, "rand", torch.zeros)
+    mirrored = run.random_flips(torch.from_numpy(X)).numpy()
+    allowed = np.count_nonzero(X != X[..., ::-1], axis=(1, 2, 3)) > 8
+    assert np.array_equal(mirrored[allowed], X[allowed, ..., ::-1])
+    assert np.array_equal(mirrored[~allowed], X[~allowed])
+    patterns = np.packbits(np.concatenate((X, mirrored[allowed])).astype(np.uint8).reshape(-1, 784), axis=1)
+    codes = [int.from_bytes(p, "big") for p in patterns]
+    originals = set(codes[:len(X)])
+    assert not originals.intersection(codes[len(X):])
+    assert not any((k ^ (1 << i)) in originals for k in codes[len(X):] for i in range(784))
+    for parts in run.partitions(X, Y, image_groups(X, Y)).values():
+        assert all((a in part) == (b in part) for part in parts)

@@ -1,7 +1,6 @@
 torch>=2.2
 numpy
 scipy
-scikit-learn
 pandas
 matplotlib
 pytest

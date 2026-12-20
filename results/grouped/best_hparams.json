@@ -89,11 +89,11 @@
     "patience_steps": 800,
     "max_steps": 6000,
     "min_delta": 0.0001,
-    "batch_size": 128,
+    "batch_size": 32,
     "weight_decay": 0.0,
     "lr_by_act": {
-      "relu": 0.001,
-      "sigmoid": 0.003
+      "relu": 0.003,
+      "sigmoid": 0.0005
     },
     "optimizer": "Adam",
     "betas": [
@@ -124,10 +124,10 @@
     "max_steps": 6000,
     "min_delta": 0.0001,
     "batch_size": 64,
-    "weight_decay": 0.0,
+    "weight_decay": 0.0005,
     "lr_by_act": {
       "relu": 0.003,
-      "sigmoid": 0.0005
+      "sigmoid": 0.003
     },
     "optimizer": "Adam",
     "betas": [
@@ -209,7 +209,7 @@
     "max_steps": 6000,
     "min_delta": 0.0001,
     "batch_size": 64,
-    "weight_decay": 0.0001,
+    "weight_decay": 0.0,
     "lr_by_act": {
       "relu": 0.003,
       "sigmoid": 0.0005
@@ -242,11 +242,11 @@
     "patience_steps": 800,
     "max_steps": 6000,
     "min_delta": 0.0001,
-    "batch_size": 32,
-    "weight_decay": 0.0,
+    "batch_size": 64,
+    "weight_decay": 0.001,
     "lr_by_act": {
       "relu": 0.001,
-      "sigmoid": 0.0005
+      "sigmoid": 0.003
     },
     "optimizer": "Adam",
     "betas": [

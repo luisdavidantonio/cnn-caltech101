@@ -22,5 +22,20 @@
       "nb3_sec_per_epoch": 1.8562,
       "nb3_epochs": 10
     }
+  },
+  "evaluation": {
+    "same_ordered_subsets_and_training": 272,
+    "refitted_nonflip": 133,
+    "refitted_flip": 10,
+    "changed_partitions": [
+      "40-20-40_s0",
+      "40-20-40_s2",
+      "10-10-80_s0",
+      "10-10-80_s2",
+      "10-10-80_s4"
+    ],
+    "prior_source_sha256": "c0cb67d09e6dc176602138abdc594e382191ea73caf35ae37a6fc1adb8b432af",
+    "repaired_split_source_sha256": "2dbc22fcbdcf1ab1a3469732f7f90c79bfd6c28cba067a29d21eafe55bd1eb76",
+    "guarded_flip_source_sha256": "d0c0692dead20d30d649f5384d542be9797c25259efc518d5fd730882b72a592"
   }
 }

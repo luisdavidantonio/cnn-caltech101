@@ -17,3 +17,8 @@ results/grouped/journals/
 
 # Keep the earlier full project archive local. The final ZIP is in submission/.
 /cnn_caltech101_submission.zip
+/submission/CNN_Caltech101_Chakraborty_Antonio*/
+
+# Local experiments and notebook exports
+/results/reproduction/
+/caltech101_colab/

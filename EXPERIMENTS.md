@@ -14,7 +14,7 @@ We checked the original row indices and compared the pixel arrays themselves. Ea
 | 40/20/40 | 319–364 | 19–22 |
 | 10/10/80 | 684–716 | 23–37 |
 
-For the revised experiment, we reserved the test images for each repetition before choosing any settings for that repetition. We kept exact copies together. The original measurements remain in the top level of `results/`. All revised measurements live in `results/grouped/`. We never pool the two sets of measurements.
+For the revised experiment, we reserved the test images for each repetition before choosing any settings for that repetition. We kept exact copies and images one pixel apart together. The original measurements remain in the top level of `results/`. All revised measurements live in `results/grouped/`. We never pool the two sets of measurements.
 
 ## 2. What counts as a different image?
 
@@ -26,10 +26,13 @@ A practical example is the dollar bill class. It has 52 images, of which 25 have
 
 ### How we made each partition
 
-1. We calculated the number of examples of each class in each subset using a stratified split. These counts set the targets. We discarded the provisional row assignments.
+1. We calculated the number of examples of each class in each subset using a stratified split. These counts set the targets. Seeded tie-breaking determines how to distribute the remaining rows after rounding.
 2. We placed repeated groups in decreasing order of size. Among subsets with enough room for the group in that class, we sampled in proportion to the remaining quota. If the group was too large for any subset, we used the largest remaining quota, breaking ties by seed.
 3. We filled the remaining places with unique images. When a group exceeded its quota, we adjusted the class counts. We moved singleton places between subsets using the smallest increase in squared deviation from the target counts.
-4. We checked that every row occurs exactly once, every class is present in all three subsets, and every repeated pattern belongs to a single subset. We saved these indices for replay.
+4. For each distinct pattern we toggled each pixel in turn and looked for another observed pattern. The only pair one pixel apart was two stop signs (zero-based rows 7772 and 7806). Where the pair was separated, the seed chose one member’s subset and a unique stop sign in that subset to swap with the other member. This preserved the class counts. We never used model scores to choose a swap.
+5. We checked every row occurs exactly once, all classes appear in every subset and every exact or one-pixel group stays intact. The saved indices allow replay.
+
+The repair changed seeds 0 and 2 of 40/20/40 and seeds 0, 2 and 4 of 10/10/80. We repeated tuning and final evaluation for those partitions. We also reran all ten flip configurations. The table of 415 fits contains 143 new fits and 272 retained fits with identical ordered subsets, training settings and evaluation procedures. The timings sum the included fits. Earlier discarded trials are excluded.
 
 | Train/validation/test | Training rows | Validation rows | Test rows | Minimum training rows per class |
 |---|---:|---:|---:|---:|
@@ -90,10 +93,10 @@ We used the largest and smallest training sets to compare the same changes under
 | Batch normalisation (BN) | Before each activation in the three-block models, omitting convolution biases | Does normalising the inputs to the activation help both activations? |
 | Dropout | Immediately before the ReLU models' classifier at probability 0.5 | Does randomly masking half the features help the larger classifier more? |
 | BN and dropout together | Three blocks with ReLU | Does dropout add anything after normalisation? |
-| Horizontal flips | With probability 0.5 during training only, on top of BN and dropout | Does showing reflected shapes help beyond those two changes? |
+| Horizontal flips | With probability 0.5 on eligible training images, on top of BN and dropout | Does showing reflected shapes help beyond those two changes? |
 | Global average pooling (GAP) | Average each 14 by 14 feature map in the one-block ReLU model | How much accuracy remains when the classifier loses the positions of those features? |
 
-We chose 0.5 as a fixed, substantial amount of masking and to give the original and reflected orientations equal probability. We tested one strength of each change. The GAP comparison also changes the classifier size, so it cannot identify a unique cause of an accuracy difference.
+We chose 0.5 for dropout and gave each eligible training image equal probabilities of the original and reflected orientation. Nearly symmetric stop signs could produce one-pixel matches after reflection. We therefore skip a flip if it would change eight pixels or fewer (about 1% of the image). Eligibility uses only the training image. A separate audit compared all 8,560 eligible reflections with all original silhouettes and found no exact or one-pixel matches. We tested one strength of each change. The GAP comparison also changes the classifier size, so it cannot identify a unique cause of an accuracy difference.
 
 **Run count.** We performed 15 × 19 = 285 tuning fits, 3 × 2 × 2 × 5 = 60 baseline fits and 2 × 7 × 5 = 70 extension fits. The four short timing measurements are separate from these 415 fits.
 
@@ -118,26 +121,26 @@ These timings depend on this machine, batch size and implementation. They explai
 
 ## 7. What the paired results show
 
-The 285 tuning fits took 1,199.05 seconds. The 60 baseline and 70 extension fits took another 751.77 seconds. This adds up to 32.5 minutes of training and validation on MPS. Across the 15 searches, 13 selected zero weight decay. ReLU selected a learning rate of 0.001 in 11 searches and 0.003 in four. The complete choices are in Table 2 of the report.
+The 285 tuning fits took 1,299.39 seconds. The 60 baseline and 70 extension fits took another 864.59 seconds. This adds up to 36.1 minutes of training and validation on MPS. Across the 15 searches, 12 selected zero weight decay. The complete choices are in Table 2 of the report.
 
 We subtracted the score of the second model from the first for each seed. The table gives the mean difference in percentage points, its sample standard deviation and the number of positive differences out of five.
 
 | Comparison | 80/10/10 | 40/20/40 | 10/10/80 |
 |---|---:|---:|---:|
-| Three blocks minus one, ReLU | +3.76 ± 1.42 (5/5) | +3.33 ± 1.30 (5/5) | +2.76 ± 0.58 (5/5) |
-| Three blocks minus one, Sigmoid | +8.78 ± 4.33 (5/5) | +7.83 ± 3.27 (5/5) | −1.26 ± 1.31 (1/5) |
-| ReLU minus Sigmoid, one block | +8.92 ± 3.26 (5/5) | +9.81 ± 1.98 (5/5) | +2.83 ± 1.29 (5/5) |
-| ReLU minus Sigmoid, three blocks | +3.89 ± 1.00 (5/5) | +5.31 ± 1.40 (5/5) | +6.84 ± 0.82 (5/5) |
+| Three blocks minus one, ReLU | +3.76 ± 1.42 (5/5) | +3.63 ± 1.26 (5/5) | +2.77 ± 0.55 (5/5) |
+| Three blocks minus one, Sigmoid | +8.78 ± 4.33 (5/5) | +9.05 ± 4.98 (5/5) | +0.32 ± 2.15 (3/5) |
+| ReLU minus Sigmoid, one block | +8.92 ± 3.26 (5/5) | +10.36 ± 3.09 (5/5) | +3.71 ± 1.93 (5/5) |
+| ReLU minus Sigmoid, three blocks | +3.89 ± 1.00 (5/5) | +4.94 ± 1.81 (5/5) | +6.16 ± 0.66 (5/5) |
 
-**The exception matters.** Three blocks helped ReLU across all splits. With Sigmoid and only 867 training images, three blocks scored 49.6% against 50.9% for one. The deeper Sigmoid network reached 58.9% with batch normalisation. This improvement is consistent with the hidden activations being easier to optimise, although we did not record gradients or saturation directly.
+**Depth depended on activation.** Three blocks helped ReLU across all splits. With Sigmoid and only 867 training images, the gain shrank to 0.32 points. Three blocks scored 50.2% against 49.9% for one. The deeper Sigmoid network reached 58.6% with batch normalisation.
 
-**The comparison determines what dropout appears to do.** Adding dropout to the three-block ReLU baseline improved accuracy in all ten pairs across the two extension splits. Adding dropout after BN reduced the mean by 0.12 percentage points on 80/10/10 and 0.67 on 10/10/80. On 80/10/10 the changes in numbers of correct predictions were +11, +8, −8, −7 and −9 out of 868. That is one fewer correct prediction per run on average, with two seeds favouring dropout. We would choose BN alone for its simplicity and performance. Five repetitions give little support for a precise ranking between the two best models on this split.
+**Dropout depended on the baseline.** Dropout alone improved three-block ReLU in 10 of 10 pairs. Adding it after BN changed mean accuracy by -0.12 points on 80/10/10 and -0.08 points on 10/10/80. On 80/10/10 the changes in numbers of correct predictions were +11, +8, −8, −7 and −9 out of 868. Five repetitions give little support for a precise ranking between the two best models on this split. Flips after BN and dropout changed the mean by -1.96 and -2.27 points, respectively.
 
 **Spatial information and capacity changed together.** The one-block GAP model had 14,309 parameters and scored 30.4% on 80/10/10, against 68.8% for the flattened classifier. Its mean training accuracy in the selected epoch was only 30.4%. This result is consistent with underfitting. Its settings were chosen on a different architecture, so the drop cannot be attributed entirely to removing spatial positions.
 
 ## 8. How to check these results
 
-Run `python verify_results.py` from the project root after installing the dependencies and providing the dataset. The audit reconstructs the partitions from the original pixels and seeds, checks the 415 expected records, replays validation selection and stopping from the histories and checks each test accuracy against the number of test rows. It verifies consistency of the saved records. Independently reproducing the predictions requires retraining, since we did not save model weights or per-image predictions.
+Run `python verify_results.py` from the project root after installing the dependencies. The audit reconstructs the partitions from the original pixels and seeds, checks the 415 expected records, replays validation selection and stopping from the histories and checks each test accuracy against the number of test rows. It verifies consistency of the saved records. Independently reproducing the predictions requires retraining, since we did not save model weights or per-image predictions.
 
 | File in `results/grouped/` | What it records |
 |---|---|
@@ -147,4 +150,4 @@ Run `python verify_results.py` from the project root after installing the depend
 | `histories.json` | Per-epoch loss and accuracy for training and validation |
 | `env_info.json` and `eda_summary.json` | Hardware and software, timings and dataset counts |
 
-The results describe these networks on one dataset. The seeds share images across repetitions. The three split ratios also change the validation and test sets, and the settings can change with them. We can make paired comparisons within a split. Comparisons across splits are descriptive. A repeated pixel pattern is kept together, but a transformed or near-identical image may still appear in another subset.
+The results describe these networks on one dataset. The seeds share images across repetitions. The three split ratios also change the validation and test sets, and the settings can change with them. We can make paired comparisons within a split. Comparisons across splits are descriptive. The checks cover exact and one-pixel matches. Other transformations and similarities can still cross subsets.
