@@ -354,7 +354,8 @@ def main():
     stages = ("search", "core", "ext") if args.stage == "all" else (args.stage,)
     new_rows = []
     histories = {}
-    if args.stage != "all" and hist_path.exists():
+    keep_old = args.stage != "all"
+    if keep_old and hist_path.exists():
         histories = json.loads(hist_path.read_text())
 
     if "search" in stages:
@@ -365,6 +366,13 @@ def main():
             )
             best_hparams[split_name] = sel
             new_rows.extend(s_rows)
+        if keep_old and runs_path.exists() and not (
+            hp_path.exists() and json.loads(hp_path.read_text()) == best_hparams
+        ):
+            print("Selected hyperparameters changed: discarding earlier core and ext results. "
+                  "Rerun --stage core and --stage ext.", flush=True)
+            keep_old = False
+            histories = {}
         hp_path.write_text(json.dumps(best_hparams, indent=2))
     else:
         if not hp_path.exists():
@@ -394,7 +402,7 @@ def main():
                 histories[f"{row['config_id']}_s{seed}"] = hist
 
     new_df = pd.DataFrame(new_rows)
-    if args.stage != "all" and runs_path.exists():
+    if keep_old and runs_path.exists():
         old_df = pd.read_csv(runs_path)
         old_df = old_df[~old_df["stage"].isin(stages)]
         out_df = pd.concat([old_df, new_df], ignore_index=True)
