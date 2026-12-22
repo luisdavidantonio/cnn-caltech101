@@ -10,27 +10,27 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from train import DEFAULT_DATA, DEFAULT_OUT, SPLITS, load_data
+from train import DEFAULT_DATA, DEFAULT_OUT, EXT_SPLITS, SPLITS, load_data
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_FIGS = ROOT / "figures"
-SPLIT_ORDER = list(SPLITS.keys())
-EXT_SPLITS = ["80/10/10", "10/10/80"]
+SPLIT_ORDER = list(SPLITS)
 ACT_LABEL = {"relu": "ReLU", "sigmoid": "Sigmoid"}
+# Listed bottom to top as drawn in the extensions figure.
+EXT_LABELS = {
+    "nb1_relu_gap": "1B ReLU + GAP",
+    "nb1_relu_do0.5": "1B ReLU + Dropout",
+    "nb3_sigmoid_bn": "3B Sigmoid + BN",
+    "nb3_relu_do0.5": "3B ReLU + Dropout",
+    "nb3_relu_bn_do0.5_hflip": "3B ReLU + BN + Dropout + Flips",
+    "nb3_relu_bn_do0.5": "3B ReLU + BN + Dropout",
+    "nb3_relu_bn": "3B ReLU + BN",
+}
 
 
 def ext_label(config_id, split_name):
     key = config_id.replace(f"_{split_name.replace('/', '-')}", "")
-    mapping = {
-        "nb3_sigmoid_bn": "3B Sigmoid + BN",
-        "nb3_relu_bn": "3B ReLU + BN",
-        "nb3_relu_do0.5": "3B ReLU + Dropout",
-        "nb3_relu_bn_do0.5": "3B ReLU + BN + Dropout",
-        "nb3_relu_bn_do0.5_hflip": "3B ReLU + BN + Dropout + Flips",
-        "nb1_relu_do0.5": "1B ReLU + Dropout",
-        "nb1_relu_gap": "1B ReLU + GAP",
-    }
-    return mapping.get(key, key)
+    return EXT_LABELS.get(key, key)
 
 
 def print_paired(label, a_vals, b_vals):
@@ -60,7 +60,7 @@ def print_summaries(df, best_hparams, histories):
     tot = df["train_time_sec"].sum()
     print(f"  {'TOTAL':8s}: {len(df):3d} fits | {tot:7.2f}s ({tot / 60:.2f} min)")
 
-    core = df[df["stage"] == "core"].copy()
+    core = df[df["stage"] == "core"]
     if not core.empty:
         print("\n=== CORE RESULTS (mean +- std) ===")
         grp = core.groupby(["split", "nb", "activation"], as_index=False).agg(
@@ -83,15 +83,19 @@ def print_summaries(df, best_hparams, histories):
 
         print("\n=== PAIRED DIFFERENCES (CORE) ===")
         piv = core.pivot(index=["split", "seed"], columns=["nb", "activation"], values="test_acc")
+        comparisons = [
+            ("3B - 1B (ReLU)", (3, "relu"), (1, "relu")),
+            ("3B - 1B (Sigmoid)", (3, "sigmoid"), (1, "sigmoid")),
+            ("ReLU - Sigmoid (1B)", (1, "relu"), (1, "sigmoid")),
+            ("ReLU - Sigmoid (3B)", (3, "relu"), (3, "sigmoid")),
+        ]
         for split_name in SPLIT_ORDER:
             if split_name not in piv.index.get_level_values(0):
                 continue
             p = piv.loc[split_name]
             print(f"Split {split_name}:")
-            print_paired("3B - 1B (ReLU)", p[(3, "relu")].to_numpy(), p[(1, "relu")].to_numpy())
-            print_paired("3B - 1B (Sigmoid)", p[(3, "sigmoid")].to_numpy(), p[(1, "sigmoid")].to_numpy())
-            print_paired("ReLU - Sigmoid (1B)", p[(1, "relu")].to_numpy(), p[(1, "sigmoid")].to_numpy())
-            print_paired("ReLU - Sigmoid (3B)", p[(3, "relu")].to_numpy(), p[(3, "sigmoid")].to_numpy())
+            for label, a, b in comparisons:
+                print_paired(label, p[a].to_numpy(), p[b].to_numpy())
 
         print("\n=== TRAIN ACC AT BEST EPOCH (80/10/10 CORE) ===")
         c80 = core[core["split"] == "80/10/10"]
@@ -111,7 +115,7 @@ def print_summaries(df, best_hparams, histories):
                     f"train-val gap={np.mean(gaps):+5.1f} pp"
                 )
 
-    ext = df[df["stage"] == "ext"].copy()
+    ext = df[df["stage"] == "ext"]
     if not ext.empty:
         print("\n=== EXTENSION RESULTS (mean +- std, paired delta vs baseline) ===")
         all_ce = pd.concat([core, ext], ignore_index=True)
@@ -149,6 +153,15 @@ def print_summaries(df, best_hparams, histories):
                 print_paired("  [marginal] Flips - (BN+Dropout)", piv_s[c_flip].to_numpy(), piv_s[c_bndo].to_numpy())
 
 
+def hide_spines(ax):
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def save_figure(fig, path, pad_inches=0.03):
+    fig.savefig(path, bbox_inches="tight", pad_inches=pad_inches)
+    plt.close(fig)
+
+
 def plot_dataset(data_path, out_dir):
     try:
         X, Y, names = load_data(data_path)
@@ -169,8 +182,7 @@ def plot_dataset(data_path, out_dir):
         ax.set_title(names[cls_idx], fontsize=8, pad=3)
         ax.axis("off")
     fig.subplots_adjust(wspace=0.08, left=0.01, right=0.99, top=0.78, bottom=0.02)
-    fig.savefig(out_dir / "fig0_dataset.pdf", bbox_inches="tight", pad_inches=0.02)
-    plt.close(fig)
+    save_figure(fig, out_dir / "fig0_dataset.pdf", pad_inches=0.02)
 
 
 def plot_core_accuracy(df, out_dir):
@@ -197,14 +209,12 @@ def plot_core_accuracy(df, out_dir):
     ax.set_ylabel("Test accuracy (%)", fontsize=8.5)
     ax.set_xlabel("Train / validation / test split", fontsize=8.5)
     ax.tick_params(axis="y", labelsize=8)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
+    hide_spines(ax)
     ax.grid(axis="y", linestyle="--", alpha=0.4)
     ax.set_axisbelow(True)
     ax.legend(ncol=4, frameon=False, fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, 1.15))
     fig.tight_layout(pad=0.35)
-    fig.savefig(out_dir / "fig1_core_accuracy.pdf", bbox_inches="tight", pad_inches=0.03)
-    plt.close(fig)
+    save_figure(fig, out_dir / "fig1_core_accuracy.pdf")
 
 
 def mean_curve(histories, prefix, metric, seeds):
@@ -254,8 +264,7 @@ def plot_learning_curves(df, histories, out_dir):
         ax.set_xlabel("Epoch", fontsize=8)
         ax.set_ylabel("Accuracy (%)" if metric == "acc" else "Cross-entropy loss", fontsize=8)
         ax.tick_params(labelsize=7.5)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
+        hide_spines(ax)
         if metric == "loss":
             ax.set_yscale("log")
         else:
@@ -265,8 +274,7 @@ def plot_learning_curves(df, histories, out_dir):
                   loc="lower right" if metric == "acc" else "upper right")
 
     fig.tight_layout(h_pad=0.9, w_pad=1.2, pad=0.3)
-    fig.savefig(out_dir / "fig2_learning_curves.pdf", bbox_inches="tight", pad_inches=0.03)
-    plt.close(fig)
+    save_figure(fig, out_dir / "fig2_learning_curves.pdf")
 
 
 def plot_extensions(df, out_dir):
@@ -276,15 +284,7 @@ def plot_extensions(df, out_dir):
         return
 
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.8), sharey=True)
-    order = [
-        "1B ReLU + GAP",
-        "1B ReLU + Dropout",
-        "3B Sigmoid + BN",
-        "3B ReLU + Dropout",
-        "3B ReLU + BN + Dropout + Flips",
-        "3B ReLU + BN + Dropout",
-        "3B ReLU + BN",
-    ]
+    order = list(EXT_LABELS.values())
     for ax, split_name in zip(axes, EXT_SPLITS):
         sub = ext[ext["split"] == split_name]
         if sub.empty:
@@ -303,8 +303,7 @@ def plot_extensions(df, out_dir):
         ax.set_xlabel("Test accuracy (%)", fontsize=8)
         ax.set_title(f"Extensions on {split_name}", fontsize=9, fontweight="bold", pad=5)
         ax.tick_params(axis="x", labelsize=7.5)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
+        hide_spines(ax)
         base3r = core[(core["split"] == split_name) & (core["nb"] == 3) & (core["activation"] == "relu")]["test_acc"]
         if not base3r.empty:
             ax.axvline(base3r.mean() * 100, color="tab:red", linestyle="--", linewidth=1.1,
@@ -315,8 +314,7 @@ def plot_extensions(df, out_dir):
         ax.set_axisbelow(True)
 
     fig.tight_layout(w_pad=1.2, pad=0.3)
-    fig.savefig(out_dir / "fig3_extensions.pdf", bbox_inches="tight", pad_inches=0.03)
-    plt.close(fig)
+    save_figure(fig, out_dir / "fig3_extensions.pdf")
 
 
 def main():

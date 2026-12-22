@@ -23,8 +23,11 @@ SPLITS = {
     "40/20/40": (0.4, 0.2, 0.4),
     "10/10/80": (0.1, 0.1, 0.8),
 }
+EXT_SPLITS = ("80/10/10", "10/10/80")
 CHANNELS = {1: [128], 3: [32, 64, 128]}
 
+OPTION_DEFAULTS = dict(use_bn=False, dropout_p=0.0, use_gap=False, augment=False)
+CORE_VARIANTS = [dict(nb=nb, activation=act) for nb in (1, 3) for act in ("relu", "sigmoid")]
 EXT_VARIANTS = [
     dict(nb=3, activation="sigmoid", use_bn=True),
     dict(nb=3, activation="relu", use_bn=True),
@@ -89,6 +92,10 @@ def make_splits(X, Y, ratios, seed):
     return (X[idx_tr], Y[idx_tr]), (X[idx_va], Y[idx_va]), (X[idx_te], Y[idx_te])
 
 
+def to_device(parts, device):
+    return [tuple(torch.from_numpy(a).to(device) for a in part) for part in parts]
+
+
 class SilhouetteCNN(nn.Module):
     def __init__(self, nb, activation, use_bn=False, dropout_p=0.0, use_gap=False, num_classes=101):
         super().__init__()
@@ -149,21 +156,18 @@ def evaluate(model, x, y, criterion, batch_size=512):
         xb = x[i:i + batch_size]
         yb = y[i:i + batch_size]
         logits = model(xb)
-        loss_sum += criterion(logits, yb).detach() * len(yb)
+        loss_sum += criterion(logits, yb) * len(yb)
         preds.append(logits.argmax(dim=1))
     pred = torch.cat(preds)
     acc = (pred == y).float().mean().item()
-    bal_acc = float(balanced_accuracy_score(y.cpu().numpy(), pred.cpu().numpy()))
-    return loss_sum.item() / len(y), acc, bal_acc
+    return loss_sum.item() / len(y), acc, pred
 
 
 def fit(model, tr, va, lr, weight_decay, batch_size, seed, max_epochs=120, patience=20,
         min_delta=1e-4, augment=False):
-    dev = next(model.parameters()).device
-    x_tr = torch.from_numpy(tr[0]).to(dev)
-    y_tr = torch.from_numpy(tr[1]).to(dev)
-    x_va = torch.from_numpy(va[0]).to(dev)
-    y_va = torch.from_numpy(va[1]).to(dev)
+    x_tr, y_tr = tr
+    x_va, y_va = va
+    dev = x_tr.device
 
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.999), weight_decay=weight_decay)
@@ -225,13 +229,14 @@ def fit(model, tr, va, lr, weight_decay, batch_size, seed, max_epochs=120, patie
 
 def run_one(stage, split_name, cfg, parts, seed, lr, batch_size, weight_decay,
             num_classes, device, max_epochs, patience):
+    nb, activation = cfg["nb"], cfg["activation"]
+    options = {k: cfg.get(k, default) for k, default in OPTION_DEFAULTS.items()}
     set_seed(seed)
     model = SilhouetteCNN(
-        nb=cfg["nb"],
-        activation=cfg["activation"],
-        use_bn=cfg.get("use_bn", False),
-        dropout_p=cfg.get("dropout_p", 0.0),
-        use_gap=cfg.get("use_gap", False),
+        nb, activation,
+        use_bn=options["use_bn"],
+        dropout_p=options["dropout_p"],
+        use_gap=options["use_gap"],
         num_classes=num_classes,
     ).to(device)
 
@@ -239,7 +244,7 @@ def run_one(stage, split_name, cfg, parts, seed, lr, batch_size, weight_decay,
     model, hist, info = fit(
         model, parts[0], parts[1],
         lr=lr, weight_decay=weight_decay, batch_size=batch_size, seed=seed,
-        max_epochs=max_epochs, patience=patience, augment=cfg.get("augment", False),
+        max_epochs=max_epochs, patience=patience, augment=options["augment"],
     )
     if device.type == "cuda":
         torch.cuda.synchronize()
@@ -249,27 +254,18 @@ def run_one(stage, split_name, cfg, parts, seed, lr, batch_size, weight_decay,
 
     test_acc = test_bal_acc = test_loss = None
     if stage in ("core", "ext"):
-        x_te = torch.from_numpy(parts[2][0]).to(device)
-        y_te = torch.from_numpy(parts[2][1]).to(device)
-        test_loss, test_acc, test_bal_acc = evaluate(model, x_te, y_te, nn.CrossEntropyLoss())
+        x_te, y_te = parts[2]
+        test_loss, test_acc, pred = evaluate(model, x_te, y_te, nn.CrossEntropyLoss())
+        test_bal_acc = float(balanced_accuracy_score(y_te.cpu().numpy(), pred.cpu().numpy()))
 
-    cid = cfg.get("config_id") or make_config_id(
-        cfg["nb"], cfg["activation"], split_name,
-        use_bn=cfg.get("use_bn", False),
-        dropout_p=cfg.get("dropout_p", 0.0),
-        use_gap=cfg.get("use_gap", False),
-        augment=cfg.get("augment", False),
-    )
+    cid = cfg.get("config_id") or make_config_id(nb, activation, split_name, **options)
     row = {
         "stage": stage,
         "config_id": cid,
         "split": split_name,
-        "nb": cfg["nb"],
-        "activation": cfg["activation"],
-        "use_bn": cfg.get("use_bn", False),
-        "dropout_p": cfg.get("dropout_p", 0.0),
-        "use_gap": cfg.get("use_gap", False),
-        "augment": cfg.get("augment", False),
+        "nb": nb,
+        "activation": activation,
+        **options,
         "seed": seed,
         "num_params": count_params(model),
         "lr": lr,
@@ -293,13 +289,13 @@ def run_one(stage, split_name, cfg, parts, seed, lr, batch_size, weight_decay,
 
 def search_hparams(X, Y, split_name, ratios, num_classes, device, max_epochs, patience, tune_seed=42):
     """Run a three-stage hyperparameter search on train and validation splits."""
-    tr, va, _ = make_splits(X, Y, ratios, seed=tune_seed)
+    parts = to_device(make_splits(X, Y, ratios, seed=tune_seed)[:2], device)
     rows = []
 
     def trial(act, lr, bs, wd):
         cid = f"search_{act}_lr{lr:g}_bs{bs}_wd{wd:g}_{split_name.replace('/', '-')}"
         cfg = dict(nb=3, activation=act, config_id=cid)
-        row, _ = run_one("search", split_name, cfg, (tr, va), tune_seed, lr, bs, wd,
+        row, _ = run_one("search", split_name, cfg, parts, tune_seed, lr, bs, wd,
                          num_classes, device, max_epochs, patience)
         rows.append(row)
         return row
@@ -378,31 +374,24 @@ def main():
         best_hparams = json.loads(hp_path.read_text())
 
     for split_name, ratios in SPLITS.items():
+        jobs = []
+        if "core" in stages:
+            jobs += [("core", cfg) for cfg in CORE_VARIANTS]
+        if "ext" in stages and split_name in EXT_SPLITS:
+            jobs += [("ext", cfg) for cfg in EXT_VARIANTS]
+        if not jobs:
+            continue
         hp = best_hparams[split_name]
         for seed in args.seeds:
-            parts = make_splits(X, Y, ratios, seed=seed)
-            if "core" in stages:
-                for nb in (1, 3):
-                    for act in ("relu", "sigmoid"):
-                        cfg = dict(nb=nb, activation=act)
-                        lr = hp["lr_relu"] if act == "relu" else hp["lr_sigmoid"]
-                        row, hist = run_one(
-                            "core", split_name, cfg, parts, seed, lr,
-                            hp["batch_size"], hp["weight_decay"], num_classes, device,
-                            args.max_epochs, args.patience,
-                        )
-                        new_rows.append(row)
-                        histories[f"{row['config_id']}_s{seed}"] = hist
-            if "ext" in stages and split_name in ("80/10/10", "10/10/80"):
-                for cfg in EXT_VARIANTS:
-                    lr = hp["lr_relu"] if cfg["activation"] == "relu" else hp["lr_sigmoid"]
-                    row, hist = run_one(
-                        "ext", split_name, cfg, parts, seed, lr,
-                        hp["batch_size"], hp["weight_decay"], num_classes, device,
-                        args.max_epochs, args.patience,
-                    )
-                    new_rows.append(row)
-                    histories[f"{row['config_id']}_s{seed}"] = hist
+            parts = to_device(make_splits(X, Y, ratios, seed=seed), device)
+            for stage, cfg in jobs:
+                row, hist = run_one(
+                    stage, split_name, cfg, parts, seed, hp[f"lr_{cfg['activation']}"],
+                    hp["batch_size"], hp["weight_decay"], num_classes, device,
+                    args.max_epochs, args.patience,
+                )
+                new_rows.append(row)
+                histories[f"{row['config_id']}_s{seed}"] = hist
 
     new_df = pd.DataFrame(new_rows)
     if args.stage != "all" and runs_path.exists():
