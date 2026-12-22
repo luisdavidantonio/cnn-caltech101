@@ -6,12 +6,12 @@ Contents
 - code/train.py          Data loading, splitting, hyperparameter search, training, and evaluation
 - code/plot.py           Summary tables and PDF figure generation
 - code/requirements.txt  Python dependencies
-- data/                  Location for the dataset (not included)
+- data/                  Caltech 101 Silhouettes dataset (28x28)
 
 Reproducing the experiments
-1. Download caltech101_silhouettes_28.mat from
+1. The dataset is included as data/caltech101_silhouettes_28.mat (use
+   --data PATH for another location). Source:
    https://people.cs.umass.edu/~marlin/data.shtml
-   and place it in data/ (or pass --data PATH to the scripts).
 
 2. Create a virtual environment and install dependencies:
 

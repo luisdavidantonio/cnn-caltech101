@@ -2,8 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 .DS_Store
-data/*.mat
-data/*.txt.gz
 code/data/
 code/results/
 code/figures/
